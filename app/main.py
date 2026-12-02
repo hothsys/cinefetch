@@ -276,9 +276,12 @@ async def api_pick_directory(start: str = Query(None)):
         # Ensure the starting directory exists so osascript doesn't error
         if not os.path.isdir(start_dir):
             start_dir = str(Path.home())
+        # Escape for the AppleScript string literal: an unescaped quote would
+        # end the string and let the rest of the path evaluate as AppleScript.
+        safe_start = start_dir.replace("\\", "\\\\").replace('"', '\\"')
         script = (
             f'POSIX path of (choose folder with prompt "Select output folder:" '
-            f'default location POSIX file "{start_dir}")'
+            f'default location POSIX file "{safe_start}")'
         )
         result = subprocess.run(
             ["osascript", "-e", script],
