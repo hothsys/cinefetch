@@ -1,10 +1,11 @@
+import asyncio
 import os
 import shutil
-import asyncio
 from datetime import datetime
-from app.models import ImportRequest, ImportProgress
-from app.ios_device import is_afc_path
+
 from app import logger
+from app.ios_device import is_afc_path
+from app.models import ImportProgress, ImportRequest
 
 log = logger.get("importer")
 
@@ -108,8 +109,9 @@ async def _afc_file_datetime(path: str) -> datetime | None:
     camera sets when the photo is saved. Reading EXIF would mean downloading
     every renamed file's header over AFC; the file date is free. None on any
     error, so the rename falls back to the import date as before."""
-    from app.ios_device import parse_afc_path
     from app.afc_pool import pooled_afc
+    from app.ios_device import parse_afc_path
+
     try:
         udid, device_path = parse_afc_path(path)
         async with pooled_afc(udid) as afc:
@@ -120,14 +122,15 @@ async def _afc_file_datetime(path: str) -> datetime | None:
 
 
 async def _copy_one(source: str, dest: str) -> str | None:
-    from app.ios_device import is_afc_path, copy_ios_file
+    from app.ios_device import copy_ios_file, is_afc_path
+
     try:
         if is_afc_path(source):
             await copy_ios_file(source, dest)  # verifies size, raises on mismatch
         else:
             await asyncio.to_thread(shutil.copy2, source, dest)
             if os.path.getsize(source) != os.path.getsize(dest):
-                raise IOError("size mismatch after copy")
+                raise OSError("size mismatch after copy")
     except Exception as e:
         # Never leave a partial/corrupt file behind.
         try:
@@ -166,8 +169,12 @@ async def import_files(
             date_override = await _afc_file_datetime(source)
 
         filename = compute_filename(
-            source, request.rename_pattern, request.prefix,
-            request.date_format, request.counter_start + i, request.counter_padding,
+            source,
+            request.rename_pattern,
+            request.prefix,
+            request.date_format,
+            request.counter_start + i,
+            request.counter_padding,
             date_override=date_override,
         )
 
@@ -202,6 +209,12 @@ async def import_files(
         progress.status = "completed"
     progress.completed = completed
     progress.errors = errors
-    log.info("Import %s: %d/%d files, %d errors", progress.status, completed, len(request.files), len(errors))
+    log.info(
+        "Import %s: %d/%d files, %d errors",
+        progress.status,
+        completed,
+        len(request.files),
+        len(errors),
+    )
     await progress_queue.put(progress.model_copy())
     return progress

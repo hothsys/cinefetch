@@ -1,18 +1,20 @@
-import os
-import json
-import uuid
 import asyncio
+import json
+import os
+import uuid
+
 from fastapi import FastAPI, Query, Response
-from fastapi.responses import StreamingResponse, FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
-from app.models import ImportRequest
-from app.volumes import list_volumes, volume_events
-from app.scanner import scan_volume
-from app.thumbnails import get_thumbnail
+
+from app import config, logger
 from app.importer import import_files
 from app.ios_device import is_afc_path, parse_afc_path, scan_ios_device
-from app import config, logger
+from app.models import ImportRequest
+from app.scanner import scan_volume
+from app.thumbnails import get_thumbnail
+from app.volumes import list_volumes, volume_events
 
 log = logger.get("server")
 
@@ -22,9 +24,9 @@ app = FastAPI(title=config.NAME)
 class AccessLogMiddleware(BaseHTTPMiddleware):
     """Logs API timings and keeps the browser from caching static assets."""
 
-
     async def dispatch(self, request, call_next):
         import time
+
         path = request.url.path
         start = time.time()
         response = await call_next(request)
@@ -56,8 +58,12 @@ async def api_volumes_stream():
         yield f"data: {json.dumps([v.model_dump() for v in volumes])}\n\n"
         async for volumes in volume_events():
             yield f"data: {json.dumps([v.model_dump() for v in volumes])}\n\n"
-    return StreamingResponse(generate(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "Connection": "keep-alive"})
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+    )
 
 
 @app.get("/api/scan")
@@ -80,8 +86,9 @@ async def api_scan(volume: str = Query(...)):
         log.info("Scan complete: %d files from %s", total, volume)
         yield f"event: done\ndata: {json.dumps({'total': total})}\n\n"
 
-    return StreamingResponse(generate(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache"})
+    return StreamingResponse(
+        generate(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"}
+    )
 
 
 @app.get("/api/trashed")
@@ -93,6 +100,7 @@ async def api_trashed(volume: str = Query(...)):
         return {"trashed": []}
     udid, _ = parse_afc_path(volume)
     from app.ios_device import get_trashed_set, make_afc_path
+
     try:
         paths = await get_trashed_set(udid)
     except Exception:
@@ -109,6 +117,7 @@ async def api_subtypes(volume: str = Query(...)):
         return {"subtypes": {}}
     udid, _ = parse_afc_path(volume)
     from app.ios_device import get_subtype_map, make_afc_path
+
     try:
         mapping = await get_subtype_map(udid)
     except Exception:
@@ -121,6 +130,7 @@ async def api_metadata(path: str = Query(...), subtype: str = Query("")):
     if not is_afc_path(path) and not os.path.isfile(path):
         return Response(status_code=404, content="File not found")
     from app.metadata import get_file_metadata
+
     try:
         return await get_file_metadata(path, subtype or None)
     except Exception:
@@ -133,6 +143,7 @@ async def api_reveal(path: str = Query(...)):
     """Reveal a local file or folder in Finder. Not available for iOS (AFC)
     files; they live inside the device and have no Finder representation."""
     import subprocess
+
     if is_afc_path(path):
         return Response(status_code=400, content="Cannot reveal a device file in Finder")
     if os.path.isdir(path):
@@ -145,12 +156,25 @@ async def api_reveal(path: str = Query(...)):
 
 
 MIME_TYPES = {
-    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
-    ".heic": "image/heic", ".heif": "image/heif", ".tiff": "image/tiff", ".tif": "image/tiff",
-    ".dng": "image/x-adobe-dng", ".arw": "image/x-sony-arw", ".nef": "image/x-nikon-nef",
-    ".cr2": "image/x-canon-cr2", ".cr3": "image/x-canon-cr3",
-    ".raf": "image/x-fuji-raf", ".orf": "image/x-olympus-orf", ".rw2": "image/x-panasonic-rw2",
-    ".mov": "video/quicktime", ".mp4": "video/mp4", ".mts": "video/mp2t", ".avi": "video/x-msvideo",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".heic": "image/heic",
+    ".heif": "image/heif",
+    ".tiff": "image/tiff",
+    ".tif": "image/tiff",
+    ".dng": "image/x-adobe-dng",
+    ".arw": "image/x-sony-arw",
+    ".nef": "image/x-nikon-nef",
+    ".cr2": "image/x-canon-cr2",
+    ".cr3": "image/x-canon-cr3",
+    ".raf": "image/x-fuji-raf",
+    ".orf": "image/x-olympus-orf",
+    ".rw2": "image/x-panasonic-rw2",
+    ".mov": "video/quicktime",
+    ".mp4": "video/mp4",
+    ".mts": "video/mp2t",
+    ".avi": "video/x-msvideo",
 }
 
 
@@ -160,7 +184,8 @@ async def api_file(path: str = Query(...)):
     content_type = MIME_TYPES.get(ext, "application/octet-stream")
 
     if is_afc_path(path):
-        from app.ios_device import stream_ios_file, get_ios_file_size
+        from app.ios_device import get_ios_file_size, stream_ios_file
+
         try:
             file_size = await get_ios_file_size(path)
         except Exception:
@@ -178,8 +203,7 @@ async def api_file(path: str = Query(...)):
 
     if not os.path.isfile(path):
         return Response(status_code=404, content="File not found")
-    return FileResponse(path, media_type=content_type,
-                        headers={"Cache-Control": "max-age=300"})
+    return FileResponse(path, media_type=content_type, headers={"Cache-Control": "max-age=300"})
 
 
 @app.get("/api/thumbnail")
@@ -193,13 +217,15 @@ async def api_thumbnail(path: str = Query(...), size: int = Query(300), year: in
         return Response(status_code=404, content="Device disconnected or file unavailable")
     # Safe to cache: the frontend appends a per-session cache-buster (?v=...),
     # so a new session fetches fresh while scroll-back within a session is instant.
-    return Response(content=data, media_type="image/jpeg",
-                    headers={"Cache-Control": "max-age=86400"})
+    return Response(
+        content=data, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"}
+    )
 
 
 @app.post("/api/clear-cache")
 async def api_clear_cache():
     from app.thumbnails import clear_disk_cache
+
     removed = await asyncio.to_thread(clear_disk_cache)
     log.info("Thumbnail cache cleared: %d files removed", removed)
     return {"removed": removed}
@@ -263,6 +289,7 @@ async def api_validate_path(path: str = Query(...)):
 @app.get("/api/default-output-dir")
 async def api_default_output_dir():
     from pathlib import Path
+
     pictures = Path.home() / "Pictures"
     return {"path": str(pictures)}
 
@@ -272,6 +299,7 @@ async def api_pick_directory(start: str = Query(None)):
     def _pick():
         import subprocess
         from pathlib import Path
+
         start_dir = start or str(Path.home() / "Pictures")
         # Ensure the starting directory exists so osascript doesn't error
         if not os.path.isdir(start_dir):
@@ -285,7 +313,8 @@ async def api_pick_directory(start: str = Query(None)):
         )
         result = subprocess.run(
             ["osascript", "-e", script],
-            capture_output=True, text=True,
+            capture_output=True,
+            text=True,
         )
         if result.returncode == 0:
             return result.stdout.strip()

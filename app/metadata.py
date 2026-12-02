@@ -8,9 +8,15 @@ from io import BytesIO
 from PIL import Image
 
 import app.thumbnails  # noqa: F401  (registers pillow_heif's HEIF opener on import)
-from app.thumbnails import _reconstruct_mov
-from app.ios_device import is_afc_path, parse_afc_path, get_ios_file, get_ios_file_size, get_ios_head_tail
+from app.ios_device import (
+    get_ios_file,
+    get_ios_file_size,
+    get_ios_head_tail,
+    is_afc_path,
+    parse_afc_path,
+)
 from app.models import RAW_EXTENSIONS, STANDARD_EXTENSIONS, VIDEO_EXTENSIONS
+from app.thumbnails import _reconstruct_mov
 
 IMAGE_EXTENSIONS = RAW_EXTENSIONS | STANDARD_EXTENSIONS
 
@@ -62,6 +68,7 @@ def _read_file(path: str) -> bytes:
 
 
 # --- Image EXIF -----------------------------------------------------------
+
 
 def _fmt_exposure(value) -> str:
     try:
@@ -140,11 +147,14 @@ def _image_fields(data: bytes) -> list[list[str]]:
 
 # --- Video (ffprobe) -------------------------------------------------------
 
+
 def _run_ffprobe(path: str) -> dict | None:
     try:
         result = subprocess.run(
             ["ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", path],
-            capture_output=True, timeout=15, text=True,
+            capture_output=True,
+            timeout=15,
+            text=True,
         )
         if result.returncode != 0 or not result.stdout:
             return None
@@ -174,13 +184,17 @@ def _fields_from_ffprobe(info: dict) -> list[list[str]]:
     fields = []
     fmt = info.get("format", {})
     tags = fmt.get("tags", {})
-    video_stream = next((s for s in info.get("streams", []) if s.get("codec_type") == "video"), None)
+    video_stream = next(
+        (s for s in info.get("streams", []) if s.get("codec_type") == "video"), None
+    )
 
     if video_stream:
         w, h = video_stream.get("width"), video_stream.get("height")
         if w and h:
             fields.append(["Dimensions", f"{w} × {h}"])
-        fps = _parse_frame_rate(video_stream.get("avg_frame_rate") or video_stream.get("r_frame_rate"))
+        fps = _parse_frame_rate(
+            video_stream.get("avg_frame_rate") or video_stream.get("r_frame_rate")
+        )
         if fps:
             fields.append(["Frame Rate", f"{fps:.0f} fps" if fps == int(fps) else f"{fps:.2f} fps"])
         if video_stream.get("codec_name"):

@@ -1,6 +1,7 @@
-import os
 import asyncio
+import os
 from collections.abc import AsyncGenerator
+
 from app.models import VolumeInfo
 
 VOLUMES_PATH = "/Volumes"
@@ -29,18 +30,21 @@ async def list_volumes() -> list[VolumeInfo]:
             except OSError:
                 size_bytes = None
                 free_bytes = None
-            volumes.append(VolumeInfo(
-                name=entry.name,
-                path=full_path,
-                size_bytes=size_bytes,
-                free_bytes=free_bytes,
-            ))
+            volumes.append(
+                VolumeInfo(
+                    name=entry.name,
+                    path=full_path,
+                    size_bytes=size_bytes,
+                    free_bytes=free_bytes,
+                )
+            )
         volumes.sort(key=lambda v: v.name)
         return volumes
 
     local = await asyncio.to_thread(_scan_local)
 
     from app.ios_device import list_ios_devices
+
     try:
         ios = await list_ios_devices()
     except Exception:
