@@ -3,6 +3,7 @@
 const fs = require("node:fs");
 const { test, expect } = require("../support/fixtures");
 const fake = require("../support/fake-home");
+const { bodyFontLoaded } = require("../support/fonts");
 
 async function scan(page) {
   await page.goto("/");
@@ -20,6 +21,13 @@ test("health endpoint answers", async ({ request }) => {
   const res = await request.get("/api/health");
   expect(res.ok()).toBeTruthy();
   expect((await res.json()).status).toBe("ok");
+});
+
+test("renders with the app's web font", async ({ page }) => {
+  await page.goto("/");
+  expect(await bodyFontLoaded(page)).toBe(true);
+  const family = await page.evaluate(() => getComputedStyle(document.body).fontFamily);
+  expect(family).toContain("Josefin Sans");
 });
 
 test("lists the fake volume", async ({ page }) => {

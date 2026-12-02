@@ -1,10 +1,11 @@
 const base = require("@playwright/test");
+const { routeFonts } = require("./fonts");
 
-// The page loads a web font from Google. Block it so runs need no network and
-// look the same everywhere (the page falls back to a system font).
+// The page loads a web font from Google. Serve it from disk so runs need no
+// network and render the real font everywhere.
 exports.test = base.test.extend({
   context: async ({ context }, use) => {
-    await context.route(/fonts\.(googleapis|gstatic)\.com/, (route) => route.abort());
+    await routeFonts(context);
     await use(context);
   },
 });
