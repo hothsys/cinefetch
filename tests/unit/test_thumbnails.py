@@ -6,7 +6,7 @@ from io import BytesIO
 
 from PIL import Image
 
-from app.thumbnails import _reconstruct_mov, _scan_largest_jpeg
+from app.thumbnails import _reconstruct_mov, _resize_to_jpeg, _scan_largest_jpeg
 
 
 def _atom(atype: bytes, payload: bytes) -> bytes:
@@ -98,3 +98,23 @@ class TestScanLargestJpeg:
         color = _jpeg_bytes()
         truncated = color[:-20]  # drop the EOI marker
         assert _scan_largest_jpeg(truncated) is None
+
+
+class TestResizeToJpeg:
+    def _big_jpeg(self, w: int, h: int) -> BytesIO:
+        buf = BytesIO()
+        Image.new("RGB", (w, h), (200, 80, 40)).save(buf, format="JPEG", quality=90)
+        buf.seek(0)
+        return buf
+
+    def test_jpeg_draft_keeps_size_and_aspect(self):
+        out = _resize_to_jpeg(Image.open(self._big_jpeg(4032, 3024)), 128)
+        assert Image.open(BytesIO(out)).size == (128, 96)
+
+    def test_jpeg_draft_never_goes_below_requested_size(self):
+        out = _resize_to_jpeg(Image.open(self._big_jpeg(1000, 500)), 400)
+        assert max(Image.open(BytesIO(out)).size) == 400
+
+    def test_small_image_is_not_upscaled(self):
+        out = _resize_to_jpeg(Image.open(self._big_jpeg(100, 80)), 128)
+        assert Image.open(BytesIO(out)).size == (100, 80)

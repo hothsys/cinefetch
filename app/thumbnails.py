@@ -147,6 +147,10 @@ _ORIENT_OPS = {
 
 
 def _resize_to_jpeg(img: Image.Image, max_size: int, orientation: int | None = None) -> bytes:
+    if img.format == "JPEG":
+        # Draft mode makes libjpeg decode at 1/2, 1/4 or 1/8 scale, never below
+        # max_size, so a grid thumbnail skips most of the full-size decode.
+        img.draft("RGB", (max_size, max_size))
     if orientation and orientation in _ORIENT_OPS:
         for op in _ORIENT_OPS[orientation]:
             img = img.transpose(op)
