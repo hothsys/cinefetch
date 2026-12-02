@@ -4,4 +4,4 @@ pillow>=13.0.0
 pillow-heif>=0.18.0
 rawpy>=0.28.0
 aiofiles>=24.0.0
-pymobiledevice3>=9.0.0
+pymobiledevice3>=11.66.1
