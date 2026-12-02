@@ -363,16 +363,28 @@ async def get_ios_head_tail(path: str, head_bytes: int, tail_bytes: int) -> tupl
             await afc.fclose(handle)
 
 
-async def stream_ios_file(path: str, chunk_size: int = 1024 * 1024):
+async def stream_ios_file(
+    path: str, start: int = 0, end: int | None = None, chunk_size: int = 1024 * 1024
+):
+    """Stream a device file, or the inclusive byte span start..end of it."""
     from app.afc_pool import pooled_afc
 
     udid, device_path = parse_afc_path(path)
     async with pooled_afc(udid) as afc:
         info = await afc.stat(device_path)
         file_size = info.get("st_size", 0)
+        last = file_size - 1 if end is None else min(end, file_size - 1)
         handle = await afc.fopen(device_path)
         try:
-            remaining = file_size
+            if start > 0 and not await _afc_seek(afc, handle, start):
+                # No seek support: read and discard up to the start.
+                skipped = 0
+                while skipped < start:
+                    chunk = await afc.fread(handle, min(4 * 1024 * 1024, start - skipped))
+                    if not chunk:
+                        return
+                    skipped += len(chunk)
+            remaining = last - start + 1
             while remaining > 0:
                 to_read = min(chunk_size, remaining)
                 chunk = await afc.fread(handle, to_read)
