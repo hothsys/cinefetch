@@ -118,6 +118,11 @@ The only hardcoded copies are the `<title>` and `<h1>` in
 `static/index.html` (a static file, no template step) and the prose in these
 docs. See [Renaming the application](docs/installation.md#renaming-the-application).
 
+## License
+
+This project is licensed under the MIT License, see the
+[LICENSE](LICENSE) file for details.
+
 ---
 
 Built with [Claude Code](https://claude.com/claude-code).

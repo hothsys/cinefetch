@@ -369,7 +369,7 @@ async def get_ios_file_size(path: str) -> int:
 
 async def copy_ios_file(path: str, dest: str):
     """Copy a file off the device to a local path over a single pooled AFC
-    connection, in 4MB chunks, and verify the byte count matches the source."""
+    connection, in 8 MB chunks, and verify the byte count matches the source."""
     import aiofiles
     from app.afc_pool import pooled_afc
     udid, device_path = parse_afc_path(path)

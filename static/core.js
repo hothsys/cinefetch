@@ -6,7 +6,7 @@ const state = {
     subtypes: new Map(),
     filterType: "all",
     selectedYear: null,
-    outputDir: localStorage.getItem("image-capture-output-dir") || "",
+    outputDir: localStorage.getItem("cinefetch-output-dir") || "",
     scanning: false,
     importing: false,
     importJobId: null,
