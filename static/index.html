@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CineFetch</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Josefin+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <header>
+        <h1>CineFetch</h1>
+        <div class="header-controls">
+            <select id="volume-select" disabled></select>
+            <button id="scan-btn" disabled>Scan</button>
+            <span id="scan-status"></span>
+            <button id="clear-cache-btn" title="Clear cached thumbnails">Clear Cache</button>
+        </div>
+    </header>
+
+    <div class="toolbar">
+        <div class="toolbar-left">
+            <button id="select-all-btn" disabled>Select All</button>
+            <button id="deselect-all-btn" disabled>Deselect All</button>
+            <span id="selection-count"></span>
+        </div>
+        <div class="toolbar-right">
+            <button class="filter-btn active" data-filter="all">All</button>
+            <button class="filter-btn" data-filter="raw">RAW</button>
+            <button class="filter-btn" data-filter="standard">Photos</button>
+            <button class="filter-btn" data-filter="video">Videos</button>
+        </div>
+    </div>
+
+    <div class="content-row">
+        <aside id="year-sidebar"></aside>
+        <main id="grid-container"></main>
+    </div>
+
+    <footer>
+        <div class="import-panel">
+            <div class="import-row">
+                <label for="output-dir">Output:</label>
+                <input type="text" id="output-dir" placeholder="/Users/you/Photos/Imports">
+                <button id="browse-btn" title="Open folder picker">Browse…</button>
+                <button id="open-output-btn" title="Open output folder in Finder" disabled>Open in Finder</button>
+                <span id="path-status"></span>
+            </div>
+            <div class="import-row">
+                <label for="rename-select">Rename:</label>
+                <select id="rename-select">
+                    <option value="">No rename</option>
+                    <option value="{date}_{original}">Date + Original ― 20240315_DSC00123.ARW</option>
+                    <option value="{datetime}_{counter}">DateTime + Counter ― 20240315_143022_0001.ARW</option>
+                    <option value="{prefix}_{counter}">Prefix + Counter ― Vacation_0001.ARW</option>
+                    <option value="custom">Custom pattern…</option>
+                </select>
+                <input type="text" id="rename-prefix" placeholder="Prefix" class="hidden">
+                <span id="rename-preview"></span>
+            </div>
+            <div id="template-builder" class="hidden">
+                <div class="builder-preview">
+                    <span class="builder-label">Example:</span>
+                    <span id="builder-example"></span>
+                </div>
+                <div id="builder-area"></div>
+                <div class="builder-tags">
+                    <span class="builder-section-label">Insert:</span>
+                    <button type="button" class="tag-insert-btn" data-tag="original">Filename</button>
+                    <button type="button" class="tag-insert-btn" data-tag="date">Date</button>
+                    <button type="button" class="tag-insert-btn" data-tag="datetime">DateTime</button>
+                    <button type="button" class="tag-insert-btn" data-tag="counter">Counter</button>
+                    <button type="button" class="tag-insert-btn" data-tag="prefix">Prefix</button>
+                    <span class="builder-sep-group">
+                        <span class="builder-section-label">Separator:</span>
+                        <button type="button" class="sep-btn active" data-sep="_">_</button>
+                        <button type="button" class="sep-btn" data-sep="-">-</button>
+                        <button type="button" class="sep-btn" data-sep=".">.</button>
+                    </span>
+                    <button type="button" id="builder-clear" class="builder-clear-btn">Clear</button>
+                </div>
+            </div>
+            <div class="import-row import-actions">
+                <button id="import-btn" disabled></button>
+                <button id="cancel-import-btn" class="hidden">Cancel</button>
+                <div id="progress-container" class="hidden">
+                    <div id="progress-bar"><div id="progress-fill"></div></div>
+                    <span id="progress-text"></span>
+                </div>
+            </div>
+        </div>
+    </footer>
+
+    <div id="lightbox" class="lightbox hidden">
+        <div class="lightbox-backdrop"></div>
+        <button class="lightbox-close">&times;</button>
+        <button class="lightbox-nav lightbox-prev">&lsaquo;</button>
+        <button class="lightbox-nav lightbox-next">&rsaquo;</button>
+        <div class="lightbox-content"></div>
+        <div class="lightbox-info">
+            <span id="lightbox-filename"></span>
+            <span id="lightbox-filesize"></span>
+        </div>
+    </div>
+
+    <div id="context-menu" class="context-menu hidden">
+        <div class="context-menu-item" data-action="info">Get Info</div>
+        <div class="context-menu-item" data-action="reveal">Show in Finder</div>
+    </div>
+
+    <div id="info-modal" class="info-modal hidden">
+        <div class="info-modal-backdrop"></div>
+        <div class="info-modal-content">
+            <button class="info-modal-close">&times;</button>
+            <h3 id="info-modal-filename"></h3>
+            <div id="info-modal-fields" class="info-modal-fields"></div>
+        </div>
+    </div>
+
+    <script src="/static/core.js"></script>
+    <script src="/static/scan.js"></script>
+    <script src="/static/grid.js"></script>
+    <script src="/static/filters.js"></script>
+    <script src="/static/import.js"></script>
+    <script src="/static/viewers.js"></script>
+    <script src="/static/main.js"></script>
+</body>
+</html>

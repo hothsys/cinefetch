@@ -1,0 +1,50 @@
+# Importing & Renaming
+
+The bulk copy pipeline lives in `app/importer.py`. Design goals: **lossless, correct, and as fast as the transport allows.**
+
+## Copy pipeline
+
+1. The frontend POSTs the selected file paths, output directory, and rename options to `/api/import`; it gets back a job id and subscribes to `/api/import/{job_id}/progress` (SSE).
+2. `import_files()` spawns one async task per file, gated by a semaphore of **`PARALLEL_COPIES` (default 6)** concurrent copies.
+3. Each file is copied byte-for-byte:
+   - **iPhone (AFC)**: `copy_ios_file()` streams the file over a pooled connection in 8 MB chunks and verifies the byte count matches the source.
+   - **SD / CF (filesystem)**: `shutil.copy2` in a worker thread (preserves timestamps), then a size check.
+4. Progress (completed count, current filename, errors) streams back over SSE.
+
+Parallelism is tuned to saturate the transport; for iPhone that's the ~40 MB/s AFC ceiling (see [iPhone transfer](iphone-transfer.md)); adding more copies beyond ~6 doesn't help.
+
+## Integrity
+
+- Every copy is verified: AFC by bytes-written vs. source size, filesystem by `getsize` comparison.
+- On **any** error, the partial destination file is deleted, so you never get a truncated or corrupt file.
+- No transcoding: the bytes on disk are identical to the bytes on the device/card.
+
+## Collision handling
+
+Two files can legitimately share a name (e.g. `IMG_0001.JPG` exists in multiple DCIM folders). Names are reserved in a set under a lock as they're assigned, so parallel copies never pick the same destination; the second becomes `IMG_0001_1.JPG`, etc. This closes a race that would otherwise silently overwrite files.
+
+## Renaming
+
+Use the **Custom pattern** builder in the UI, or pick a preset. Tokens:
+
+| Token | Expands to |
+|---|---|
+| `{original}` | Original filename (without extension) |
+| `{date}` | Capture date, default `YYYYMMDD` |
+| `{datetime}` | `YYYYMMDD_HHMMSS` |
+| `{counter}` | Sequential number, zero-padded (e.g. `0001`) |
+| `{prefix}` | A custom prefix you type |
+
+Notes:
+
+- **Sequence numbering is parallel-safe.** The counter is derived from each file's index in your selection (deterministic), not copy-completion order, so concurrent copies still produce correct, gap-free sequence numbers.
+- `{date}`/`{datetime}` read EXIF only when the pattern actually contains them, so counter-only renames don't pay the cost of opening every image.
+- Empty pattern = original filenames, unchanged.
+
+## Cancellation
+
+`/api/import/{job_id}/cancel` sets a flag the copy loop checks between files; in-flight copies finish, then the job stops and reports how many completed.
+
+## During import
+
+The frontend pauses background thumbnail cache-warming while an import runs, so the copy gets the full connection pool instead of competing with thumbnail generation.

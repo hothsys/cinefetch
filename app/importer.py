@@ -1,0 +1,177 @@
+import os
+import shutil
+import asyncio
+from datetime import datetime
+from app.models import ImportRequest, ImportProgress
+from app import logger
+
+log = logger.get("importer")
+
+try:
+    from PIL import Image
+except ImportError:
+    Image = None
+
+PARALLEL_COPIES = 6
+
+
+def _extract_date(file_path: str) -> str | None:
+    if Image is None:
+        return None
+    try:
+        img = Image.open(file_path)
+        exif = img.getexif()
+        date_str = exif.get(36867) or exif.get(306)
+        if date_str:
+            return date_str.strip()
+    except Exception:
+        pass
+    return None
+
+
+def compute_filename(
+    source_path: str,
+    pattern: str | None,
+    prefix: str | None,
+    date_format: str | None,
+    counter: int,
+    counter_padding: int,
+) -> str:
+    original = os.path.splitext(os.path.basename(source_path))[0]
+    ext = os.path.splitext(source_path)[1]
+
+    if not pattern:
+        return os.path.basename(source_path)
+
+    from app.ios_device import is_afc_path
+    needs_date = "{date}" in pattern or "{datetime}" in pattern
+
+    dt = None
+    # Only read EXIF (a full image open) when the pattern actually needs a date.
+    if needs_date and not is_afc_path(source_path):
+        date_taken = _extract_date(source_path)
+        if date_taken:
+            for fmt in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+                try:
+                    dt = datetime.strptime(date_taken, fmt)
+                    break
+                except ValueError:
+                    continue
+        if dt is None:
+            try:
+                dt = datetime.fromtimestamp(os.path.getmtime(source_path))
+            except OSError:
+                dt = datetime.now()
+    elif needs_date:
+        dt = datetime.now()
+
+    dfmt = date_format or "%Y%m%d"
+    replacements = {
+        "{original}": original,
+        "{ext}": ext,
+        "{date}": dt.strftime(dfmt) if dt else "",
+        "{datetime}": dt.strftime("%Y%m%d_%H%M%S") if dt else "",
+        "{counter}": str(counter).zfill(counter_padding),
+        "{prefix}": prefix or "",
+    }
+
+    name = pattern
+    for key, val in replacements.items():
+        name = name.replace(key, val)
+
+    return name + ext
+
+
+def _resolve_collision(output_dir: str, filename: str, reserved: set) -> str:
+    # A name is taken if it's already on disk OR already claimed by another
+    # in-flight copy this run. The `reserved` set closes the race where two
+    # parallel tasks would otherwise pick the same name and overwrite each other.
+    def taken(n: str) -> bool:
+        return n in reserved or os.path.exists(os.path.join(output_dir, n))
+
+    if not taken(filename):
+        return filename
+    base, ext = os.path.splitext(filename)
+    n = 1
+    while taken(f"{base}_{n}{ext}"):
+        n += 1
+    return f"{base}_{n}{ext}"
+
+
+async def _copy_one(source: str, dest: str) -> str | None:
+    from app.ios_device import is_afc_path, copy_ios_file
+    try:
+        if is_afc_path(source):
+            await copy_ios_file(source, dest)  # verifies size, raises on mismatch
+        else:
+            await asyncio.to_thread(shutil.copy2, source, dest)
+            if os.path.getsize(source) != os.path.getsize(dest):
+                raise IOError("size mismatch after copy")
+    except Exception as e:
+        # Never leave a partial/corrupt file behind.
+        try:
+            if os.path.exists(dest):
+                os.remove(dest)
+        except OSError:
+            pass
+        return str(e)
+    return None
+
+
+async def import_files(
+    request: ImportRequest,
+    progress_queue: asyncio.Queue,
+    cancel_event: asyncio.Event,
+) -> ImportProgress:
+    os.makedirs(request.output_dir, exist_ok=True)
+    progress = ImportProgress(total=len(request.files), completed=0)
+    sem = asyncio.Semaphore(PARALLEL_COPIES)
+    completed = 0
+    errors = []
+    reserved: set = set()
+    lock = asyncio.Lock()
+
+    async def copy_task(i: int, source: str):
+        nonlocal completed
+        if cancel_event.is_set():
+            return
+
+        filename = compute_filename(
+            source, request.rename_pattern, request.prefix,
+            request.date_format, request.counter_start + i, request.counter_padding,
+        )
+
+        async with lock:
+            filename = _resolve_collision(request.output_dir, filename, reserved)
+            reserved.add(filename)
+
+        dest = os.path.join(request.output_dir, filename)
+
+        async with sem:
+            if cancel_event.is_set():
+                return
+            err = await _copy_one(source, dest)
+
+        async with lock:
+            completed += 1
+            if err:
+                errors.append({"file": source, "error": err})
+            progress.completed = completed
+            progress.current_file = filename
+            progress.errors = list(errors)
+            await progress_queue.put(progress.model_copy())
+
+    tasks = [asyncio.create_task(copy_task(i, src)) for i, src in enumerate(request.files)]
+    await asyncio.gather(*tasks)
+
+    if cancel_event.is_set():
+        progress.status = "cancelled"
+    elif errors:
+        progress.status = "completed_with_errors"
+    else:
+        progress.status = "completed"
+    progress.completed = completed
+    progress.errors = errors
+    log.info("Import %s: %d/%d files, %d errors", progress.status, completed, len(request.files), len(errors))
+    await progress_queue.put(progress.model_copy())
+    return progress

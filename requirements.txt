@@ -1,0 +1,7 @@
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pillow>=10.0.0
+pillow-heif>=0.18.0
+rawpy>=0.22.0
+aiofiles>=24.0.0
+pymobiledevice3>=9.0.0

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Template. install.sh substitutes @PLACEHOLDERS@ from app.conf and installs
+     the result at /Library/LaunchAgents/<agent-label>.plist. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>@AGENT_LABEL@</string>
+
+    <!-- Headless mode: serve on 127.0.0.1:@APP_PORT@ without opening a browser. -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>@RESOURCES@/venv/bin/python</string>
+        <string>@RESOURCES@/run.py</string>
+        <string>--server</string>
+    </array>
+
+    <!-- Start at login for every user on the Mac. -->
+    <key>RunAtLoad</key>
+    <true/>
+
+    <!-- Restart if the server crashes, but not when it exits cleanly (which is
+         what it does when another login session already owns port @APP_PORT@). -->
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+
+    <key>WorkingDirectory</key>
+    <string>@RESOURCES@</string>
+
+    <!-- Low-priority background service: never take CPU from foreground work. -->
+    <key>ProcessType</key>
+    <string>Background</string>
+</dict>
+</plist>

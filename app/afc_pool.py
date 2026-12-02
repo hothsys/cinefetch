@@ -1,0 +1,97 @@
+import asyncio
+
+_pools: dict[str, "AfcPool"] = {}
+_lock = asyncio.Lock()
+
+POOL_SIZE = 8
+
+
+class AfcPool:
+    def __init__(self, udid: str):
+        self.udid = udid
+        self._queue: asyncio.Queue = asyncio.Queue(maxsize=POOL_SIZE)
+        self._created = 0
+        self._create_lock = asyncio.Lock()
+
+    async def _create_connection(self):
+        from pymobiledevice3.lockdown import create_using_usbmux
+        from pymobiledevice3.services.afc import AfcService
+        lockdown = await create_using_usbmux(serial=self.udid)
+        afc = AfcService(lockdown)
+        await afc.__aenter__()
+        return afc
+
+    async def acquire(self):
+        async with self._create_lock:
+            if self._created < POOL_SIZE:
+                self._created += 1
+                try:
+                    return await self._create_connection()
+                except Exception:
+                    self._created -= 1
+                    raise
+
+        return await self._queue.get()
+
+    async def release(self, afc):
+        try:
+            self._queue.put_nowait(afc)
+        except asyncio.QueueFull:
+            try:
+                await afc.__aexit__(None, None, None)
+            except Exception:
+                pass
+
+    async def warm(self, count=None):
+        n = count or POOL_SIZE
+        tasks = []
+        for _ in range(min(n, POOL_SIZE) - self._created):
+            tasks.append(self._create_and_enqueue())
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _create_and_enqueue(self):
+        async with self._create_lock:
+            if self._created >= POOL_SIZE:
+                return
+            self._created += 1
+        try:
+            afc = await self._create_connection()
+            await self.release(afc)
+        except Exception:
+            async with self._create_lock:
+                self._created -= 1
+
+
+async def get_pool(udid: str) -> AfcPool:
+    async with _lock:
+        if udid not in _pools:
+            _pools[udid] = AfcPool(udid)
+        return _pools[udid]
+
+
+class pooled_afc:
+    def __init__(self, udid: str):
+        self.udid = udid
+        self.pool = None
+        self.afc = None
+
+    async def __aenter__(self):
+        self.pool = await get_pool(self.udid)
+        self.afc = await self.pool.acquire()
+        return self.afc
+
+    async def __aexit__(self, exc_type, *exc):
+        if not self.pool or not self.afc:
+            return
+        if exc_type is not None:
+            # Connection may be broken, so discard it and decrement count
+            try:
+                await self.afc.__aexit__(None, None, None)
+            except Exception:
+                pass
+            async with self.pool._create_lock:
+                self.pool._created -= 1
+        else:
+            await self.pool.release(self.afc)
+        self.afc = None
