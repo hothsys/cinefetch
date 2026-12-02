@@ -1,0 +1,20 @@
+name: Security Audit
+# Daily CVE audit via the org's reusable osv-scanner workflow
+# (hothsys/.github/.github/workflows/reusable-security-audit.yml). Opens one
+# "Security audit" issue on findings and closes it when the repo scans clean.
+on:
+  schedule:
+    - cron: '40 6,18 * * *'  # twice daily, staggered across repos
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - requirements.txt
+      - tests/package.json
+      - tests/package-lock.json
+jobs:
+  audit:
+    uses: hothsys/.github/.github/workflows/reusable-security-audit.yml@v2
+    permissions:
+      contents: read
+      issues: write
