@@ -2,17 +2,24 @@ import asyncio
 import os
 from collections.abc import AsyncGenerator
 
+from app import config
 from app.models import VolumeInfo
 
-VOLUMES_PATH = "/Volumes"
+DEFAULT_VOLUMES_PATH = "/Volumes"
 SYSTEM_VOLUMES = {"Macintosh HD", "Macintosh HD - Data", "Recovery"}
+
+
+def _volumes_path() -> str:
+    # The test harness points this at a fixture folder; on a Mac it stays /Volumes.
+    return os.environ.get(config.VOLUMES_DIR_ENV, DEFAULT_VOLUMES_PATH)
 
 
 async def list_volumes() -> list[VolumeInfo]:
     def _scan_local():
         volumes = []
+        root = _volumes_path()
         try:
-            entries = os.scandir(VOLUMES_PATH)
+            entries = os.scandir(root)
         except OSError:
             return volumes
         for entry in entries:
@@ -20,7 +27,7 @@ async def list_volumes() -> list[VolumeInfo]:
                 continue
             if entry.name.startswith("."):
                 continue
-            full_path = os.path.join(VOLUMES_PATH, entry.name)
+            full_path = os.path.join(root, entry.name)
             if os.path.islink(full_path) and os.path.realpath(full_path) == "/":
                 continue
             try:

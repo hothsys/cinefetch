@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import time
 import uuid
 
 from fastapi import FastAPI, Query, Response
@@ -25,8 +26,6 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
     """Logs API timings and keeps the browser from caching static assets."""
 
     async def dispatch(self, request, call_next):
-        import time
-
         path = request.url.path
         start = time.time()
         response = await call_next(request)
@@ -40,9 +39,19 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
 
 app.add_middleware(AccessLogMiddleware)
 
+#: Set at import so /api/health can prove which process answered.
+STARTED_AT = time.time()
+
 STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")
 
 _import_jobs: dict[str, dict] = {}
+
+
+@app.get("/api/health")
+async def api_health():
+    """Liveness probe. started_at lets the e2e harness tell its own freshly
+    launched server from one that was already running on the port."""
+    return {"status": "ok", "started_at": STARTED_AT}
 
 
 @app.get("/api/volumes")

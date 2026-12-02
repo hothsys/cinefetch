@@ -1,0 +1,58 @@
+name: e2e
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install app dependencies
+        run: pip install -r requirements.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tests/package-lock.json
+
+      - name: Install test dependencies
+        run: npm ci
+        working-directory: tests
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+        working-directory: tests
+
+      - name: Run e2e tests
+        run: npm test
+        working-directory: tests
+
+      - name: Capture screenshots
+        # Fresh captures are uploaded as an artifact. Updating docs/images is a
+        # human step: download this artifact, review, and commit the images.
+        run: node capture.js --write "$RUNNER_TEMP/screenshots"
+        working-directory: tests
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: error
+
+      - name: Check committed screenshots
+        # Only runs once docs/images has committed images. The check never
+        # regenerates them; it compares fresh captures against what is committed.
+        if: hashFiles('docs/images/*.png') != ''
+        run: node capture.js --check
+        working-directory: tests

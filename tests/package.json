@@ -1,0 +1,13 @@
+{
+  "name": "cinefetch-e2e",
+  "private": true,
+  "description": "Dev-only browser tests and README screenshots for CineFetch. Not needed to run CineFetch.",
+  "scripts": {
+    "test": "playwright test",
+    "screenshots": "node capture.js --write",
+    "screenshots:check": "node capture.js --check"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.49.1"
+  }
+}
