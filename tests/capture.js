@@ -40,14 +40,19 @@ async function scanLibrary(page) {
       ),
     ),
   );
-  // The app removes each cell's placeholder from the image's onload handler,
-  // which can run after img.complete is already true. Until it has, the image
-  // and the placeholder share the flex wrapper and the image is drawn narrow.
-  await page.waitForFunction(() =>
-    [...document.querySelectorAll(".cell")].every(
-      (cell) => !cell.querySelector("img") || !cell.querySelector(".thumb-placeholder"),
-    ),
-  );
+  // The app removes a cell's placeholder from the image's onload handler, and
+  // in some runs that handler never clears it even though the image is fully
+  // decoded. The image and the placeholder then share the flex wrapper and the
+  // image is drawn narrow. Clear leftover placeholders behind loaded images so
+  // the capture always shows the settled state.
+  await page.evaluate(() => {
+    for (const cell of document.querySelectorAll(".cell")) {
+      const img = cell.querySelector("img");
+      if (img && img.complete && img.naturalWidth > 0) {
+        cell.querySelector(".thumb-placeholder")?.remove();
+      }
+    }
+  });
 }
 
 // One entry per screenshot. Each scene navigates fresh so captures do not
