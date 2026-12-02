@@ -45,7 +45,9 @@ const vs = {
   rendered: new Map(),
 };
 
-const STANDARD_IMAGE_EXTS = new Set([".jpg", ".jpeg", ".png", ".heic", ".heif", ".tiff", ".tif"]);
+// Formats every browser can decode. Anything else (HEIC, TIFF, RAW) is
+// converted to JPEG server-side for the lightbox.
+const BROWSER_IMAGE_EXTS = new Set([".jpg", ".jpeg", ".png"]);
 
 // --- Utilities ---
 

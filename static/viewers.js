@@ -37,16 +37,20 @@ function renderLightbox(file) {
     content.appendChild(preview);
 
     const isRaw = file.file_type === "raw";
-    const fullSrc = STANDARD_IMAGE_EXTS.has(file.extension.toLowerCase())
-      ? `/api/file?path=${encodedPath}&v=${CACHE_BUST}`
-      : `/api/thumbnail?path=${encodedPath}&size=1600&year=${fileYear(file)}&v=${CACHE_BUST}`;
+    const previewSrc = `/api/thumbnail?path=${encodedPath}&size=${isRaw ? 1600 : 2560}&year=${fileYear(file)}&v=${CACHE_BUST}`;
+    const native = BROWSER_IMAGE_EXTS.has(file.extension.toLowerCase());
     const full = document.createElement("img");
-    full.src = fullSrc;
+    full.src = native ? `/api/file?path=${encodedPath}&v=${CACHE_BUST}` : previewSrc;
     full.onload = () => {
       preview.remove();
       // A RAW demosaic for the lightbox also cached the grid thumbnail
       // server-side, so repaint the grid cell to replace its placeholder.
       if (isRaw) repaintGridThumb(file.path);
+    };
+    // If the browser cannot decode the original, fall back to the converted preview.
+    full.onerror = () => {
+      full.onerror = null;
+      if (full.src !== new URL(previewSrc, location.href).href) full.src = previewSrc;
     };
     content.appendChild(full);
   }
