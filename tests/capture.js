@@ -13,6 +13,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { startServer, stopServer, PORT } = require("./support/server");
 const fake = require("./support/fake-home");
+const { routeFonts, bodyFontLoaded } = require("./support/fonts");
 
 const REPO = path.resolve(__dirname, "..");
 const IMAGES = path.join(REPO, "docs", "images");
@@ -168,9 +169,9 @@ async function captureAll(outDir) {
       reducedMotion: "reduce",
       serviceWorkers: "block",
     });
-    // Same as the tests: no web font, so captures need no network and the
-    // page falls back to a system font everywhere.
-    await context.route(/fonts\.(googleapis|gstatic)\.com/, (route) => route.abort());
+    // Same as the tests: the real web font is served from disk, so captures
+    // need no network and use the app's actual font on every machine.
+    await routeFonts(context);
     // Freeze transitions and animations so captures never catch a mid-flight frame.
     await context.addInitScript(() => {
       const freeze = () => {
@@ -186,7 +187,7 @@ async function captureAll(outDir) {
     for (const scene of SCENES) {
       await scene.prepare(page);
       // Let fonts and any post-render paint settle so captures do not wobble.
-      await page.evaluate(() => document.fonts.ready);
+      if (!(await bodyFontLoaded(page))) throw new Error("Josefin Sans did not load; refusing to capture a fallback font");
       await page.waitForTimeout(300);
       const file = path.join(outDir, `${scene.name}.png`);
       await page.screenshot({ path: file });
