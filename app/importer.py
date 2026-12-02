@@ -79,6 +79,10 @@ def compute_filename(
     for key, val in replacements.items():
         name = name.replace(key, val)
 
+    # Flatten path separators so a crafted pattern or prefix can never write
+    # outside the output folder; the result is always a plain filename.
+    name = name.replace("/", "_").replace("\\", "_")
+
     return name + ext
 
 
