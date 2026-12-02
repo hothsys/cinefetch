@@ -11,7 +11,8 @@ import uvicorn
 # installed bundle and the launchd agent can run this file by absolute path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from app import config  # noqa: E402  (must follow the sys.path fix above)
+from app import config
+
 
 def port_in_use() -> bool:
     with socket.socket() as sock:
@@ -24,13 +25,14 @@ def open_browser():
 
 
 if __name__ == "__main__":
-    if sys.version_info < (3, 10):
+    if sys.version_info < (3, 10):  # noqa: UP036 - friendly error, not dead code
         print("Python 3.10+ is required")
         sys.exit(1)
 
     parser = argparse.ArgumentParser(description=config.NAME)
     parser.add_argument(
-        "--server", action="store_true",
+        "--server",
+        action="store_true",
         help="Serve headless: no browser, no auto-reload. Used by the launchd agent.",
     )
     args = parser.parse_args()

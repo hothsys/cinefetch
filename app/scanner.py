@@ -1,11 +1,11 @@
-import os
 import asyncio
+import os
 from collections.abc import AsyncGenerator
-from app.models import FileEntry, ALL_EXTENSIONS, classify_file_type
+
+from app.models import ALL_EXTENSIONS, FileEntry, classify_file_type
 
 
 async def scan_volume(volume_path: str) -> AsyncGenerator[list[FileEntry], None]:
-    batch: list[FileEntry] = []
     batch_size = 50
 
     def _walk():
@@ -23,16 +23,18 @@ async def scan_volume(volume_path: str) -> AsyncGenerator[list[FileEntry], None]
                 file_type = classify_file_type(ext)
                 if file_type is None:
                     continue
-                results.append(FileEntry(
-                    path=full_path,
-                    filename=filename,
-                    extension=ext,
-                    size_bytes=st.st_size,
-                    modified_time=st.st_mtime,
-                    file_type=file_type,
-                ))
+                results.append(
+                    FileEntry(
+                        path=full_path,
+                        filename=filename,
+                        extension=ext,
+                        size_bytes=st.st_size,
+                        modified_time=st.st_mtime,
+                        file_type=file_type,
+                    )
+                )
         return results
 
     all_files = await asyncio.to_thread(_walk)
     for i in range(0, len(all_files), batch_size):
-        yield all_files[i:i + batch_size]
+        yield all_files[i : i + batch_size]

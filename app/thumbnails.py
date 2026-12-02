@@ -4,10 +4,12 @@ import os
 import struct
 import subprocess
 import tempfile
-from io import BytesIO
 from collections import OrderedDict
-from app.models import RAW_EXTENSIONS, VIDEO_EXTENSIONS
+from contextlib import suppress
+from io import BytesIO
+
 from app import paths
+from app.models import RAW_EXTENSIONS, VIDEO_EXTENSIONS
 
 try:
     import rawpy
@@ -20,6 +22,7 @@ ImageFile.LOAD_TRUNCATED_IMAGES = True
 
 try:
     import pillow_heif
+
     pillow_heif.register_heif_opener()
 except ImportError:
     pass
@@ -30,9 +33,9 @@ _cache_max = 5000
 # and ffmpeg all release the GIL), so scale it to the machine. Device reads are
 # transport-bound (~40 MB/s over AFC), so those stay modest.
 _CPU = os.cpu_count() or 4
-_local_semaphore = asyncio.Semaphore(max(4, _CPU - 4))       # SD/CF: read fast, decode is the limit
-_afc_download_semaphore = asyncio.Semaphore(6)               # iPhone reads: transport-bound
-_process_semaphore = asyncio.Semaphore(max(4, _CPU - 4))     # decode/demosaic across cores
+_local_semaphore = asyncio.Semaphore(max(4, _CPU - 4))  # SD/CF: read fast, decode is the limit
+_afc_download_semaphore = asyncio.Semaphore(6)  # iPhone reads: transport-bound
+_process_semaphore = asyncio.Semaphore(max(4, _CPU - 4))  # decode/demosaic across cores
 
 _placeholder_bytes: bytes | None = None
 
@@ -111,15 +114,12 @@ def _enforce_disk_cap() -> None:
 def clear_disk_cache() -> int:
     """Delete all cached thumbnails (disk + in-memory). Returns files removed."""
     import shutil
+
     count = 0
-    try:
+    with suppress(OSError):
         count = len(os.listdir(_DISK_CACHE_DIR))
-    except OSError:
-        pass
-    try:
+    with suppress(OSError):
         shutil.rmtree(_DISK_CACHE_DIR)
-    except OSError:
-        pass
     _cache.clear()
     return count
 
@@ -165,7 +165,9 @@ def _resize_to_jpeg(img: Image.Image, max_size: int, orientation: int | None = N
 _GRID_SIZE = 128  # the size the grid requests; used to also cache from a demosaic
 
 
-def _demosaic_two(file_bytes: bytes, ext: str, max_size: int, grid_size: int) -> tuple[bytes, bytes | None]:
+def _demosaic_two(
+    file_bytes: bytes, ext: str, max_size: int, grid_size: int
+) -> tuple[bytes, bytes | None]:
     """Full RAW demosaic: slow (~2s) and memory-heavy, done once, then resized
     to both the requested size and the grid size so a lightbox preview also
     yields the grid thumbnail without demosaicing twice. Returns
@@ -215,7 +217,9 @@ def _heic_orientation(file_bytes: bytes, img: Image.Image) -> int:
     return 1
 
 
-def _thumbnail_from_bytes(file_bytes: bytes, max_size: int, orientation: int | None = None) -> bytes:
+def _thumbnail_from_bytes(
+    file_bytes: bytes, max_size: int, orientation: int | None = None
+) -> bytes:
     img = Image.open(BytesIO(file_bytes))
     if orientation is None and img.info.get("original_orientation"):
         orientation = _heic_orientation(file_bytes, img)
@@ -235,10 +239,26 @@ def _thumbnail_video(file_path: str, max_size: int) -> bytes:
     for ss in ("00:00:01", "00:00:00"):
         try:
             result = subprocess.run(
-                ["ffmpeg", "-probesize", "20M", "-analyzeduration", "20M",
-                 "-ss", ss, "-i", file_path, "-frames:v", "1",
-                 "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"],
-                capture_output=True, timeout=15,
+                [
+                    "ffmpeg",
+                    "-probesize",
+                    "20M",
+                    "-analyzeduration",
+                    "20M",
+                    "-ss",
+                    ss,
+                    "-i",
+                    file_path,
+                    "-frames:v",
+                    "1",
+                    "-f",
+                    "image2pipe",
+                    "-vcodec",
+                    "mjpeg",
+                    "pipe:1",
+                ],
+                capture_output=True,
+                timeout=15,
             )
             if result.returncode == 0 and result.stdout:
                 img = Image.open(BytesIO(result.stdout))
@@ -254,11 +274,12 @@ def _reconstruct_mov(head: bytes, tail: bytes) -> bytes | None:
     truncate the mdat atom size so ffmpeg reads head then finds the appended
     moov, whose first-frame sample offsets still point into the head."""
     import struct as _struct
+
     pos = 0
     out = bytearray(head)
     while pos + 8 <= len(head):
         asize = _struct.unpack_from(">I", head, pos)[0]
-        atype = head[pos + 4:pos + 8]
+        atype = head[pos + 4 : pos + 8]
         if atype == b"mdat":
             _struct.pack_into(">I", out, pos, len(head) - pos)
             break
@@ -268,11 +289,12 @@ def _reconstruct_mov(head: bytes, tail: bytes) -> bytes | None:
     mpos = tail.rfind(b"moov")
     if mpos < 4:
         return None
-    return bytes(out) + tail[mpos - 4:]
+    return bytes(out) + tail[mpos - 4 :]
 
 
 class _suppress_c_stderr:
     """Silence C-library (libraw/ffmpeg) writes to fd 2 that bypass Python."""
+
     def __enter__(self):
         self._devnull = os.open(os.devnull, os.O_WRONLY)
         self._saved = os.dup(2)
@@ -284,7 +306,9 @@ class _suppress_c_stderr:
         os.close(self._devnull)
 
 
-def _thumbnail_from_bytes_via_tempfile(file_bytes: bytes, ext: str, max_size: int, processor) -> bytes:
+def _thumbnail_from_bytes_via_tempfile(
+    file_bytes: bytes, ext: str, max_size: int, processor
+) -> bytes:
     with tempfile.NamedTemporaryFile(suffix=ext, delete=True) as tmp:
         tmp.write(file_bytes)
         tmp.flush()
@@ -296,13 +320,15 @@ def _video_placeholder(max_size: int) -> bytes:
     size = min(max_size, 200)
     img = Image.new("RGB", (size, size), (28, 28, 33))
     from PIL import ImageDraw
+
     draw = ImageDraw.Draw(img)
     cx, cy = size // 2, size // 2
     r = size // 5
     tri = [(cx - r // 2, cy - r), (cx - r // 2, cy + r), (cx + r, cy)]
     draw.polygon(tri, fill=(200, 200, 200))
-    draw.ellipse([cx - r * 1.4, cy - r * 1.4, cx + r * 1.4, cy + r * 1.4],
-                 outline=(100, 100, 100), width=2)
+    draw.ellipse(
+        [cx - r * 1.4, cy - r * 1.4, cx + r * 1.4, cy + r * 1.4], outline=(100, 100, 100), width=2
+    )
     buf = BytesIO()
     img.save(buf, format="JPEG", quality=60)
     return buf.getvalue()
@@ -321,6 +347,7 @@ def _scan_largest_jpeg(data: bytes) -> bytes | None:
     catches. Validates by decoding, since a stray SOI/EOI pair inside tiled raw
     data can form a large but invalid span."""
     import re
+
     candidates = []
     for m in re.finditer(b"\xff\xd8\xff", data):
         start = m.start()
@@ -333,7 +360,7 @@ def _scan_largest_jpeg(data: bytes) -> bytes | None:
         candidates.append((length, start))
     candidates.sort(reverse=True)  # largest first
     for length, start in candidates[:12]:
-        chunk = data[start:start + length]
+        chunk = data[start : start + length]
         try:
             img = Image.open(BytesIO(chunk))
             img.load()
@@ -370,6 +397,7 @@ def _raw_placeholder(max_size: int) -> bytes:
     size = min(max_size, 200)
     img = Image.new("RGB", (size, size), (28, 28, 33))
     from PIL import ImageDraw
+
     draw = ImageDraw.Draw(img)
     cx, cy = size // 2, size // 2
     r = size // 4
@@ -542,7 +570,7 @@ def _parse_exif_tiff(tiff: bytes) -> tuple[int, bytes | None, tuple[int, int] | 
     if ifd1:
         jpeg_off, jpeg_len, _, _ = read_ifd(ifd1)
         if jpeg_off and jpeg_len and jpeg_off + jpeg_len <= len(tiff):
-            thumb = tiff[jpeg_off:jpeg_off + jpeg_len]
+            thumb = tiff[jpeg_off : jpeg_off + jpeg_len]
     return orientation, thumb, main_dims
 
 
@@ -562,12 +590,12 @@ def _thumbnail_from_exif(header_bytes: bytes, max_size: int) -> bytes | None:
             marker = data[pos + 1]
             if marker == 0xDA or marker == 0xD9:  # SOS / EOI
                 return None
-            seg_len = int.from_bytes(data[pos + 2:pos + 4], "big")
+            seg_len = int.from_bytes(data[pos + 2 : pos + 4], "big")
             end = pos + 2 + seg_len
-            if marker == 0xE1 and data[pos + 4:pos + 10] == b"Exif\x00\x00":
+            if marker == 0xE1 and data[pos + 4 : pos + 10] == b"Exif\x00\x00":
                 if end > len(data):
                     return None  # EXIF segment extends past what we read
-                tiff = data[pos + 10:end]
+                tiff = data[pos + 10 : end]
                 orientation, thumb, main_dims = _parse_exif_tiff(tiff)
                 if not thumb:
                     return None
@@ -603,14 +631,17 @@ async def _get_thumbnail_afc(file_path: str, max_size: int, year: int | None = N
         try:
             async with _afc_download_semaphore:
                 from app.ios_device import get_ios_head_tail
+
                 head, tail = await get_ios_head_tail(
-                    file_path, head_bytes=8 * 1024 * 1024, tail_bytes=3 * 1024 * 1024)
+                    file_path, head_bytes=8 * 1024 * 1024, tail_bytes=3 * 1024 * 1024
+                )
             video_bytes = _reconstruct_mov(head, tail) if tail else head
             if video_bytes is None:
                 video_bytes = head
             async with _process_semaphore:
                 data = await asyncio.to_thread(
-                    _thumbnail_from_bytes_via_tempfile, video_bytes, ext, max_size, _thumbnail_video)
+                    _thumbnail_from_bytes_via_tempfile, video_bytes, ext, max_size, _thumbnail_video
+                )
         except Exception:
             data = _video_placeholder(max_size)
         _cache[cache_key] = data
@@ -637,12 +668,13 @@ async def _get_thumbnail_afc(file_path: str, max_size: int, year: int | None = N
                 if loc:
                     offset, length, orientation = loc
                     if offset + length <= len(header):
-                        preview = header[offset:offset + length]
+                        preview = header[offset : offset + length]
                     else:
                         raw = await get_ios_file(file_path, max_bytes=offset + length)
-                        preview = raw[offset:offset + length]
+                        preview = raw[offset : offset + length]
                     data = await asyncio.to_thread(
-                        _thumbnail_from_bytes, preview, max_size, orientation)
+                        _thumbnail_from_bytes, preview, max_size, orientation
+                    )
                     _cache[cache_key] = data
                     _evict()
                     return data
@@ -653,7 +685,8 @@ async def _get_thumbnail_afc(file_path: str, max_size: int, year: int | None = N
                 if preview:
                     orientation = _dng_orientation(scan)
                     data = await asyncio.to_thread(
-                        _thumbnail_from_bytes, preview, max_size, orientation)
+                        _thumbnail_from_bytes, preview, max_size, orientation
+                    )
                     _cache[cache_key] = data
                     _evict()
                     return data
@@ -664,7 +697,8 @@ async def _get_thumbnail_afc(file_path: str, max_size: int, year: int | None = N
                 full = await get_ios_file(file_path)
                 async with _process_semaphore:
                     data, grid = await asyncio.to_thread(
-                        _demosaic_two, full, ext, max_size, _GRID_SIZE)
+                        _demosaic_two, full, ext, max_size, _GRID_SIZE
+                    )
                 # Reuse the same decode to also populate the grid thumbnail, so a
                 # lightbox demosaic paints its result back to the grid cell.
                 if grid is not None:
@@ -685,7 +719,8 @@ async def _get_thumbnail_afc(file_path: str, max_size: int, year: int | None = N
         try:
             if ext in RAW_EXTENSIONS:
                 data = await asyncio.to_thread(
-                    _thumbnail_from_bytes_via_tempfile, file_bytes, ext, max_size, _thumbnail_raw)
+                    _thumbnail_from_bytes_via_tempfile, file_bytes, ext, max_size, _thumbnail_raw
+                )
             else:
                 data = await asyncio.to_thread(_thumbnail_from_bytes, file_bytes, max_size)
         except Exception:

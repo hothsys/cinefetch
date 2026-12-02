@@ -26,16 +26,25 @@ ACCENT = (224, 148, 58, 255)
 MASTER = 1024
 
 # (size in points, scale) pairs macOS expects in an .iconset.
-ICONSET = [(16, 1), (16, 2), (32, 1), (32, 2), (128, 1), (128, 2),
-           (256, 1), (256, 2), (512, 1), (512, 2)]
+ICONSET = [
+    (16, 1),
+    (16, 2),
+    (32, 1),
+    (32, 2),
+    (128, 1),
+    (128, 2),
+    (256, 1),
+    (256, 2),
+    (512, 1),
+    (512, 2),
+]
 
 
 def draw_master() -> Image.Image:
     img = Image.new("RGBA", (MASTER, MASTER), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
 
-    d.rounded_rectangle([0, 0, MASTER - 1, MASTER - 1],
-                        radius=int(MASTER * 0.22), fill=BACKGROUND)
+    d.rounded_rectangle([0, 0, MASTER - 1, MASTER - 1], radius=int(MASTER * 0.22), fill=BACKGROUND)
 
     # Film-strip sprocket holes down the left and right edges.
     hole_w, hole_h = int(MASTER * 0.075), int(MASTER * 0.075)
@@ -43,18 +52,26 @@ def draw_master() -> Image.Image:
     for i in range(4):
         y = int(MASTER * 0.16) + i * int(MASTER * 0.19)
         for x in (margin, MASTER - margin - hole_w):
-            d.rounded_rectangle([x, y, x + hole_w, y + hole_h],
-                                radius=int(hole_w * 0.28), fill=SPROCKET)
+            d.rounded_rectangle(
+                [x, y, x + hole_w, y + hole_h], radius=int(hole_w * 0.28), fill=SPROCKET
+            )
 
     # Download arrow: shaft plus head, centred between the sprocket columns.
     cx = MASTER // 2
     shaft_w = int(MASTER * 0.115)
     d.rounded_rectangle(
         [cx - shaft_w // 2, int(MASTER * 0.24), cx + shaft_w // 2, int(MASTER * 0.60)],
-        radius=shaft_w // 2, fill=ACCENT)
-    d.polygon([(cx - int(MASTER * 0.20), int(MASTER * 0.53)),
-               (cx + int(MASTER * 0.20), int(MASTER * 0.53)),
-               (cx, int(MASTER * 0.79))], fill=ACCENT)
+        radius=shaft_w // 2,
+        fill=ACCENT,
+    )
+    d.polygon(
+        [
+            (cx - int(MASTER * 0.20), int(MASTER * 0.53)),
+            (cx + int(MASTER * 0.20), int(MASTER * 0.53)),
+            (cx, int(MASTER * 0.79)),
+        ],
+        fill=ACCENT,
+    )
 
     return img
 
@@ -73,7 +90,8 @@ def main() -> int:
             px = pt * scale
             suffix = "" if scale == 1 else "@2x"
             master.resize((px, px), Image.LANCZOS).save(
-                os.path.join(iconset, f"icon_{pt}x{pt}{suffix}.png"))
+                os.path.join(iconset, f"icon_{pt}x{pt}{suffix}.png")
+            )
         os.makedirs(os.path.dirname(out), exist_ok=True)
         subprocess.run(["iconutil", "-c", "icns", iconset, "-o", out], check=True)
 

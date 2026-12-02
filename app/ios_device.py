@@ -1,8 +1,9 @@
 import asyncio
 import os
 from collections.abc import AsyncGenerator
-from app.models import VolumeInfo, FileEntry, ALL_EXTENSIONS, classify_file_type
+
 from app import paths
+from app.models import ALL_EXTENSIONS, FileEntry, VolumeInfo, classify_file_type
 
 AFC_PREFIX = "afc://"
 
@@ -12,7 +13,7 @@ def is_afc_path(path: str) -> bool:
 
 
 def parse_afc_path(path: str) -> tuple[str, str]:
-    rest = path[len(AFC_PREFIX):]
+    rest = path[len(AFC_PREFIX) :]
     udid, _, device_path = rest.partition("/")
     return udid, "/" + device_path
 
@@ -23,12 +24,14 @@ def make_afc_path(udid: str, device_path: str) -> str:
 
 async def _get_lockdown(serial: str):
     from pymobiledevice3.lockdown import create_using_usbmux
+
     return await create_using_usbmux(serial=serial)
 
 
 async def list_ios_devices() -> list[VolumeInfo]:
     try:
         from pymobiledevice3.usbmux import list_devices
+
         devices = await list_devices()
     except Exception:
         return []
@@ -38,12 +41,14 @@ async def list_ios_devices() -> list[VolumeInfo]:
         try:
             lockdown = await _get_lockdown(d.serial)
             name = lockdown.display_name or d.serial
-            volumes.append(VolumeInfo(
-                name=f"{name} (iOS)",
-                path=make_afc_path(d.serial, "/DCIM"),
-                size_bytes=None,
-                free_bytes=None,
-            ))
+            volumes.append(
+                VolumeInfo(
+                    name=f"{name} (iOS)",
+                    path=make_afc_path(d.serial, "/DCIM"),
+                    size_bytes=None,
+                    free_bytes=None,
+                )
+            )
         except Exception:
             continue
     return volumes
@@ -51,6 +56,7 @@ async def list_ios_devices() -> list[VolumeInfo]:
 
 async def _scan_folder(udid: str, folder_path: str, trashed: set[str]) -> list[FileEntry]:
     from app.afc_pool import pooled_afc
+
     entries = []
     async with pooled_afc(udid) as afc:
         try:
@@ -83,14 +89,16 @@ async def _scan_folder(udid: str, folder_path: str, trashed: set[str]) -> list[F
                 size = 0
                 mtime_ts = 0
 
-            entries.append(FileEntry(
-                path=make_afc_path(udid, file_path),
-                filename=filename,
-                extension=ext,
-                size_bytes=size,
-                modified_time=mtime_ts,
-                file_type=file_type,
-            ))
+            entries.append(
+                FileEntry(
+                    path=make_afc_path(udid, file_path),
+                    filename=filename,
+                    extension=ext,
+                    size_bytes=size,
+                    modified_time=mtime_ts,
+                    file_type=file_type,
+                )
+            )
     return entries
 
 
@@ -118,6 +126,7 @@ _TRASHED_CACHE_VERSION = 3
 
 def _load_trashed_from_disk(udid: str) -> tuple[set[str], dict[str, str], str] | None:
     import json
+
     try:
         with open(_trashed_cache_path(udid)) as f:
             data = json.load(f)
@@ -132,6 +141,7 @@ async def _db_signature(udid: str) -> str:
     """Cheap change-detection for Photos.sqlite: size+mtime of the DB and its
     WAL. Changes whenever photos are added, deleted, or trashed."""
     from app.afc_pool import pooled_afc
+
     parts = []
     try:
         async with pooled_afc(udid) as afc:
@@ -188,7 +198,9 @@ async def get_subtype_map(udid: str) -> dict[str, str]:
 async def _query_photo_db(udid: str) -> tuple[set[str], dict[str, str]]:
     import sqlite3
     import tempfile
+
     from app.afc_pool import pooled_afc
+
     try:
         async with pooled_afc(udid) as afc:
             db = await afc.get_file_contents("/PhotoData/Photos.sqlite")
@@ -216,7 +228,8 @@ async def _query_photo_db(udid: str) -> tuple[set[str], dict[str, str]]:
         labels = {2: "live", 101: "slowmo", 102: "timelapse"}
         subtypes = {
             f"/{d}/{os.path.splitext(f)[0]}": labels[subtype]
-            for d, f, subtype in subtype_rows if d and f
+            for d, f, subtype in subtype_rows
+            if d and f
         }
         return trashed, subtypes
     except Exception:
@@ -225,15 +238,19 @@ async def _query_photo_db(udid: str) -> tuple[set[str], dict[str, str]]:
 
 def _persist_trashed(udid: str, paths: set[str], subtypes: dict[str, str], sig: str) -> None:
     import json
+
     try:
         os.makedirs(_CACHE_DIR, exist_ok=True)
         with open(_trashed_cache_path(udid), "w") as f:
-            json.dump({
-                "v": _TRASHED_CACHE_VERSION,
-                "sig": sig,
-                "paths": sorted(paths),
-                "subtypes": subtypes,
-            }, f)
+            json.dump(
+                {
+                    "v": _TRASHED_CACHE_VERSION,
+                    "sig": sig,
+                    "paths": sorted(paths),
+                    "subtypes": subtypes,
+                },
+                f,
+            )
     except Exception:
         pass
 
@@ -256,8 +273,11 @@ async def scan_ios_device(udid: str) -> AsyncGenerator[list[FileEntry], None]:
             return
 
     # Newest folders first (DCIM folders are sequentially numbered)
-    subfolders = [f"/DCIM/{f}" for f in sorted(folders, reverse=True)
-                  if not f.startswith(".") and f.endswith("APPLE")]
+    subfolders = [
+        f"/DCIM/{f}"
+        for f in sorted(folders, reverse=True)
+        if not f.startswith(".") and f.endswith("APPLE")
+    ]
 
     sem = asyncio.Semaphore(6)
 
@@ -274,11 +294,12 @@ async def scan_ios_device(udid: str) -> AsyncGenerator[list[FileEntry], None]:
         entries = await task
         entries.sort(key=lambda f: f.filename, reverse=True)
         for i in range(0, len(entries), batch_size):
-            yield entries[i:i + batch_size]
+            yield entries[i : i + batch_size]
 
 
 async def get_ios_file(path: str, max_bytes: int | None = None) -> bytes:
     from app.afc_pool import pooled_afc
+
     udid, device_path = parse_afc_path(path)
     async with pooled_afc(udid) as afc:
         if max_bytes:
@@ -295,7 +316,9 @@ async def _afc_seek(afc, handle: int, offset: int) -> bool:
     """Seek an open AFC handle to an absolute offset (whence=SET). Uses the
     FILE_SEEK opcode directly since pymobiledevice3 doesn't expose it."""
     import struct
+
     from pymobiledevice3.services.afc import AfcOpcode
+
     try:
         req = struct.pack("<QQq", handle, 0, offset)
         status, _ = await afc._send_and_wait(AfcOpcode.FILE_SEEK, req)
@@ -309,6 +332,7 @@ async def get_ios_head_tail(path: str, head_bytes: int, tail_bytes: int) -> tupl
     store the moov atom at the end, so we need both the frame data (head) and
     the moov index (tail) to extract a thumbnail without downloading it all."""
     from app.afc_pool import pooled_afc
+
     udid, device_path = parse_afc_path(path)
     async with pooled_afc(udid) as afc:
         info = await afc.stat(device_path)
@@ -341,6 +365,7 @@ async def get_ios_head_tail(path: str, head_bytes: int, tail_bytes: int) -> tupl
 
 async def stream_ios_file(path: str, chunk_size: int = 1024 * 1024):
     from app.afc_pool import pooled_afc
+
     udid, device_path = parse_afc_path(path)
     async with pooled_afc(udid) as afc:
         info = await afc.stat(device_path)
@@ -361,6 +386,7 @@ async def stream_ios_file(path: str, chunk_size: int = 1024 * 1024):
 
 async def get_ios_file_size(path: str) -> int:
     from app.afc_pool import pooled_afc
+
     udid, device_path = parse_afc_path(path)
     async with pooled_afc(udid) as afc:
         info = await afc.stat(device_path)
@@ -371,7 +397,9 @@ async def copy_ios_file(path: str, dest: str):
     """Copy a file off the device to a local path over a single pooled AFC
     connection, in 8 MB chunks, and verify the byte count matches the source."""
     import aiofiles
+
     from app.afc_pool import pooled_afc
+
     udid, device_path = parse_afc_path(path)
     async with pooled_afc(udid) as afc:
         info = await afc.stat(device_path)
@@ -389,4 +417,4 @@ async def copy_ios_file(path: str, dest: str):
         finally:
             await afc.fclose(handle)
     if expected and written != expected:
-        raise IOError(f"incomplete copy: {written} of {expected} bytes")
+        raise OSError(f"incomplete copy: {written} of {expected} bytes")

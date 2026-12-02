@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import suppress
 
 _pools: dict[str, "AfcPool"] = {}
 _lock = asyncio.Lock()
@@ -16,6 +17,7 @@ class AfcPool:
     async def _create_connection(self):
         from pymobiledevice3.lockdown import create_using_usbmux
         from pymobiledevice3.services.afc import AfcService
+
         lockdown = await create_using_usbmux(serial=self.udid)
         afc = AfcService(lockdown)
         await afc.__aenter__()
@@ -37,10 +39,8 @@ class AfcPool:
         try:
             self._queue.put_nowait(afc)
         except asyncio.QueueFull:
-            try:
+            with suppress(Exception):
                 await afc.__aexit__(None, None, None)
-            except Exception:
-                pass
 
     async def warm(self, count=None):
         n = count or POOL_SIZE
@@ -86,10 +86,8 @@ class pooled_afc:
             return
         if exc_type is not None:
             # Connection may be broken, so discard it and decrement count
-            try:
+            with suppress(Exception):
                 await self.afc.__aexit__(None, None, None)
-            except Exception:
-                pass
             async with self.pool._create_lock:
                 self.pool._created -= 1
         else:

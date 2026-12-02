@@ -10,8 +10,7 @@ follow.
 import os
 import shlex
 
-CONF_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app.conf")
+CONF_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app.conf")
 
 
 def _load(path: str) -> dict[str, str]:
