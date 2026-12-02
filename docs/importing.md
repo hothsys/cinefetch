@@ -30,7 +30,7 @@ Use the **Custom pattern** builder in the UI, or pick a preset. Tokens:
 | Token | Expands to |
 |---|---|
 | `{original}` | Original filename (without extension) |
-| `{date}` | Capture date, default `YYYYMMDD` |
+| `{date}` | Capture date, default `YYYYMMDD` (iPhone files use the device file's timestamp; EXIF is read for local files only) |
 | `{datetime}` | `YYYYMMDD_HHMMSS` |
 | `{counter}` | Sequential number, zero-padded (e.g. `0001`) |
 | `{prefix}` | A custom prefix you type |
@@ -38,7 +38,7 @@ Use the **Custom pattern** builder in the UI, or pick a preset. Tokens:
 Notes:
 
 - **Sequence numbering is parallel-safe.** The counter is derived from each file's index in your selection (deterministic), not copy-completion order, so concurrent copies still produce correct, gap-free sequence numbers.
-- `{date}`/`{datetime}` read EXIF only when the pattern actually contains them, so counter-only renames don't pay the cost of opening every image.
+- `{date}`/`{datetime}` read EXIF only when the pattern actually contains them, so counter-only renames don't pay the cost of opening every image. For iPhone files the date is the DCIM file's own timestamp (set by the camera at save time); EXIF is read for files on mounted volumes only.
 - Empty pattern = original filenames, unchanged.
 
 ## Cancellation
