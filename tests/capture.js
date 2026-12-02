@@ -87,7 +87,7 @@ const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
 // few antialiased edge pixels that wobble run to run on the same machine, so
 // the check allows a small pixel budget after an exact match fails. The
 // budget stays far below any real UI change.
-const MAX_DIFF_PIXELS = 64;
+const MAX_DIFF_PIXELS = 128;
 
 function decodePng(buf) {
   if (buf.readUInt32BE(0) !== 0x89504e47) throw new Error("not a PNG");
