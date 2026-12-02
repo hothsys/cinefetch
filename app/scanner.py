@@ -10,8 +10,10 @@ async def scan_volume(volume_path: str) -> AsyncGenerator[list[FileEntry], None]
 
     def _walk():
         results = []
-        for root, _dirs, files in os.walk(volume_path):
-            for filename in files:
+        for root, dirs, files in os.walk(volume_path):
+            # Sorted so scan order does not depend on the filesystem.
+            dirs.sort()
+            for filename in sorted(files):
                 ext = os.path.splitext(filename)[1].lower()
                 if ext not in ALL_EXTENSIONS:
                     continue
