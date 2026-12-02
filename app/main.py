@@ -4,7 +4,7 @@ import os
 import time
 import uuid
 
-from fastapi import FastAPI, Query, Response
+from fastapi import FastAPI, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -13,6 +13,7 @@ from app import config, logger
 from app.importer import import_files
 from app.ios_device import is_afc_path, parse_afc_path, scan_ios_device
 from app.models import ImportRequest
+from app.ranges import RangeNotSatisfiable, parse_range
 from app.scanner import scan_volume
 from app.thumbnails import get_thumbnail
 from app.volumes import list_volumes, volume_events
@@ -188,7 +189,7 @@ MIME_TYPES = {
 
 
 @app.get("/api/file")
-async def api_file(path: str = Query(...)):
+async def api_file(request: Request, path: str = Query(...)):
     ext = os.path.splitext(path)[1].lower()
     content_type = MIME_TYPES.get(ext, "application/octet-stream")
 
@@ -201,13 +202,29 @@ async def api_file(path: str = Query(...)):
             log.warning("File unavailable: %s", path)
             return Response(status_code=404, content="Device disconnected or file unavailable")
 
+        # Browsers need Range support to start playback and seek: iPhone MOVs keep
+        # their index at the end of the file.
+        try:
+            span = parse_range(request.headers.get("range"), file_size)
+        except RangeNotSatisfiable:
+            return Response(
+                status_code=416,
+                headers={"Content-Range": f"bytes */{file_size}", "Accept-Ranges": "bytes"},
+            )
+        headers = {"Cache-Control": "max-age=300", "Accept-Ranges": "bytes"}
+        if span is None:
+            headers["Content-Length"] = str(file_size)
+            return StreamingResponse(
+                stream_ios_file(path), media_type=content_type, headers=headers
+            )
+        start, end = span
+        headers["Content-Length"] = str(end - start + 1)
+        headers["Content-Range"] = f"bytes {start}-{end}/{file_size}"
         return StreamingResponse(
-            stream_ios_file(path),
+            stream_ios_file(path, start, end),
+            status_code=206,
             media_type=content_type,
-            headers={
-                "Content-Length": str(file_size),
-                "Cache-Control": "max-age=300",
-            },
+            headers=headers,
         )
 
     if not os.path.isfile(path):
