@@ -5,3 +5,6 @@ pillow-heif>=0.18.0
 rawpy>=0.28.0
 aiofiles>=24.0.0
 pymobiledevice3>=11.66.1
+anyio>=4.14.2
+idna>=3.15
+requests>=2.33.0
