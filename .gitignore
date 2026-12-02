@@ -1,0 +1,16 @@
+# OS noise
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Local working files
+SPEC.md
+AGENTS.md
+CLAUDE.md
+
+# Editor noise
+.idea/
+.vscode/
+*.swp
