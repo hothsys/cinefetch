@@ -1,0 +1,7 @@
+# Dependencies for the unit test suite only (tests/unit/). Kept separate from
+# requirements.txt so the unit-tests CI job stays fast: it does not need the
+# server (fastapi/uvicorn) or the native imaging stacks (rawpy, pillow-heif,
+# pymobiledevice3).
+pytest>=8.0
+pydantic>=2.0
+pillow>=10.0.0
