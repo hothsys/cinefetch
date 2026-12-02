@@ -78,9 +78,11 @@ URL = f"http://localhost:{PORT}"
 LOG_FILENAME = f"{SLUG}.log"
 CACHE_DIRNAME = f".{SLUG}_cache"
 
-#: Environment variables that override the log and cache locations.
+#: Environment variables that override the log, cache and volumes locations.
 LOG_DIR_ENV = f"{SLUG.upper()}_LOG_DIR"
 CACHE_DIR_ENV = f"{SLUG.upper()}_CACHE_DIR"
+#: Test harnesses point this at a fixture folder instead of /Volumes.
+VOLUMES_DIR_ENV = f"{SLUG.upper()}_VOLUMES_DIR"
 
 #: macOS identifiers. Mirrored by scripts/_config.sh for the installer.
 BUNDLE_ID = f"com.{SLUG}.app"

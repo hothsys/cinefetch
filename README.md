@@ -59,6 +59,12 @@ sudo ./scripts/uninstall.sh --purge  # deletes them too
 step, including how to do each step by hand, how to verify it, how to start and
 stop the service, and what to do when something goes wrong.
 
+## Screenshots
+
+| Library | Lightbox | Import |
+| --- | --- | --- |
+| ![CineFetch grid of photos after scanning a card, grouped by year](docs/images/library-grid.png) | ![CineFetch lightbox previewing one photo from the grid](docs/images/lightbox.png) | ![CineFetch with all photos selected and ready to import](docs/images/import-ready.png) |
+
 ## Features
 
 | Feature | Detail |

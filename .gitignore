@@ -14,3 +14,10 @@ CLAUDE.md
 .idea/
 .vscode/
 *.swp
+
+# Python cache
+__pycache__/
+
+# Test tooling
+node_modules/
+test-results/
