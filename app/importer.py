@@ -3,6 +3,7 @@ import shutil
 import asyncio
 from datetime import datetime
 from app.models import ImportRequest, ImportProgress
+from app.ios_device import is_afc_path
 from app import logger
 
 log = logger.get("importer")
@@ -36,6 +37,7 @@ def compute_filename(
     date_format: str | None,
     counter: int,
     counter_padding: int,
+    date_override: datetime | None = None,
 ) -> str:
     original = os.path.splitext(os.path.basename(source_path))[0]
     ext = os.path.splitext(source_path)[1]
@@ -43,12 +45,11 @@ def compute_filename(
     if not pattern:
         return os.path.basename(source_path)
 
-    from app.ios_device import is_afc_path
     needs_date = "{date}" in pattern or "{datetime}" in pattern
 
-    dt = None
+    dt = date_override
     # Only read EXIF (a full image open) when the pattern actually needs a date.
-    if needs_date and not is_afc_path(source_path):
+    if needs_date and dt is None and not is_afc_path(source_path):
         date_taken = _extract_date(source_path)
         if date_taken:
             for fmt in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
@@ -62,7 +63,7 @@ def compute_filename(
                 dt = datetime.fromtimestamp(os.path.getmtime(source_path))
             except OSError:
                 dt = datetime.now()
-    elif needs_date:
+    elif needs_date and dt is None:
         dt = datetime.now()
 
     dfmt = date_format or "%Y%m%d"
@@ -96,6 +97,22 @@ def _resolve_collision(output_dir: str, filename: str, reserved: set) -> str:
     while taken(f"{base}_{n}{ext}"):
         n += 1
     return f"{base}_{n}{ext}"
+
+
+async def _afc_file_datetime(path: str) -> datetime | None:
+    """Capture date for an iPhone file: the DCIM file's own timestamp, which the
+    camera sets when the photo is saved. Reading EXIF would mean downloading
+    every renamed file's header over AFC; the file date is free. None on any
+    error, so the rename falls back to the import date as before."""
+    from app.ios_device import parse_afc_path
+    from app.afc_pool import pooled_afc
+    try:
+        udid, device_path = parse_afc_path(path)
+        async with pooled_afc(udid) as afc:
+            info = await afc.stat(device_path)
+        return info.get("st_mtime") or None
+    except Exception:
+        return None
 
 
 async def _copy_one(source: str, dest: str) -> str | None:
@@ -136,9 +153,18 @@ async def import_files(
         if cancel_event.is_set():
             return
 
+        date_override = None
+        if (
+            request.rename_pattern
+            and ("{date}" in request.rename_pattern or "{datetime}" in request.rename_pattern)
+            and is_afc_path(source)
+        ):
+            date_override = await _afc_file_datetime(source)
+
         filename = compute_filename(
             source, request.rename_pattern, request.prefix,
             request.date_format, request.counter_start + i, request.counter_padding,
+            date_override=date_override,
         )
 
         async with lock:
