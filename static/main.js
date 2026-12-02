@@ -33,7 +33,7 @@ for (const btn of $$(".filter-btn")) {
 $("#output-dir").value = state.outputDir;
 $("#output-dir").addEventListener("input", (e) => {
     state.outputDir = e.target.value;
-    localStorage.setItem("image-capture-output-dir", state.outputDir);
+    localStorage.setItem("cinefetch-output-dir", state.outputDir);
     updateImportButton();
     clearTimeout(pathValidationTimer);
     pathValidationTimer = setTimeout(validateOutputDir, 500);

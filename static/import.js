@@ -212,7 +212,7 @@ function setOutputDir(path) {
     if (!path) return;
     state.outputDir = path;
     $("#output-dir").value = path;
-    localStorage.setItem("image-capture-output-dir", path);
+    localStorage.setItem("cinefetch-output-dir", path);
     updateImportButton();
     validateOutputDir();
 }

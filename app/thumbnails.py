@@ -160,7 +160,7 @@ def _resize_to_jpeg(img: Image.Image, max_size: int, orientation: int | None = N
     return buf.getvalue()
 
 
-# Grid thumbnails use size 150; the lightbox requests a large size. Only do the
+# Grid thumbnails use size 128; the lightbox requests a large size. Only do the
 # expensive full demosaic for large (on-demand preview) requests.
 _GRID_SIZE = 128  # the size the grid requests; used to also cache from a demosaic
 
@@ -498,7 +498,7 @@ def _find_dng_preview(header: bytes) -> tuple[int, int, int] | None:
     return best[1], best[2], orientation
 
 
-def _parse_exif_tiff(tiff: bytes) -> tuple[int, bytes | None]:
+def _parse_exif_tiff(tiff: bytes) -> tuple[int, bytes | None, tuple[int, int] | None]:
     """Parse an EXIF TIFF block, returning (orientation, thumbnail_jpeg_bytes,
     main_dims). The thumbnail is referenced by IFD1 tags 0x0201/0x0202;
     main_dims comes from the ExifIFD PixelXDimension/PixelYDimension."""

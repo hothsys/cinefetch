@@ -28,7 +28,7 @@ CineFetch is a local web app: a Python/FastAPI backend that serves both the API 
 ## Frontend (`static/`)
 
 - `index.html` defines the layout: header, year sidebar, thumbnail grid, import panel, lightbox.
-- `app.js` holds all the logic: volume SSE, streamed scanning, virtual-scroll grid, lazy thumbnails, selection, rename builder, import progress, lightbox.
+- The logic is split by concern: `core.js` (shared state + utilities), `scan.js` (volume SSE, streamed scanning), `grid.js` (virtual-scroll grid, lazy thumbnails), `filters.js` (selection, filters, year sidebar), `import.js` (rename builder, import progress), `viewers.js` (lightbox, context menu, info modal), `main.js` (event wiring, init).
 - `style.css` provides the dark theme.
 
 ## API endpoints
@@ -39,8 +39,11 @@ CineFetch is a local web app: a Python/FastAPI backend that serves both the API 
 | GET | `/api/volumes/stream` | SSE: pushes volume changes as they connect/disconnect |
 | GET | `/api/scan?volume=` | SSE: streams discovered files in batches |
 | GET | `/api/trashed?volume=` | Authoritative deleted-photo set (iOS); prunes after scan |
+| GET | `/api/subtypes?volume=` | Live Photo / Slow-motion / Timelapse labels (iOS) |
 | GET | `/api/thumbnail?path=&size=` | JPEG thumbnail (generated on demand, cached) |
 | GET | `/api/file?path=` | Raw file bytes (lightbox full-res image / video streaming) |
+| GET | `/api/metadata?path=` | File info + EXIF/ffprobe fields for the Get Info panel |
+| POST | `/api/reveal?path=` | Reveal a local file or folder in Finder |
 | POST | `/api/import` | Start a bulk copy job; returns a job id |
 | GET | `/api/import/{job_id}/progress` | SSE: streams copy progress |
 | POST | `/api/import/{job_id}/cancel` | Cancel a running import |
