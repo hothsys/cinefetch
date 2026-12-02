@@ -1,0 +1,112 @@
+"""Unit tests for filename computation and collision handling in the importer."""
+
+import os
+from datetime import datetime
+
+from app.importer import _resolve_collision, compute_filename
+
+OVERRIDE = datetime(2026, 3, 5, 14, 30, 0)
+
+
+class TestComputeFilename:
+    def test_no_pattern_returns_basename(self):
+        assert compute_filename("/sd/DCIM/IMG_1234.JPG", None, None, None, 1, 1) == "IMG_1234.JPG"
+
+    def test_original_token(self):
+        name = compute_filename("/sd/IMG_1234.JPG", "{original}", None, None, 1, 1)
+        assert name == "IMG_1234.JPG"
+
+    def test_prefix_token(self):
+        name = compute_filename("/sd/IMG_1234.JPG", "{prefix}-{original}", "trip", None, 1, 1)
+        assert name == "trip-IMG_1234.JPG"
+
+    def test_empty_prefix_renders_empty(self):
+        name = compute_filename("/sd/IMG_1234.JPG", "{prefix}{original}", None, None, 1, 1)
+        assert name == "IMG_1234.JPG"
+
+    def test_date_token_with_override(self):
+        name = compute_filename(
+            "/sd/IMG_1234.JPG", "{date}_{original}", None, None, 1, 1, date_override=OVERRIDE
+        )
+        assert name == "20260305_IMG_1234.JPG"
+
+    def test_date_format_applies(self):
+        name = compute_filename(
+            "/sd/IMG_1234.JPG", "{date}", None, "%Y-%m-%d", 1, 1, date_override=OVERRIDE
+        )
+        assert name == "2026-03-05.JPG"
+
+    def test_datetime_token_with_override(self):
+        name = compute_filename(
+            "/sd/IMG_1234.JPG", "{datetime}", None, None, 1, 1, date_override=OVERRIDE
+        )
+        assert name == "20260305_143000.JPG"
+
+    def test_counter_padding(self):
+        name = compute_filename(
+            "/sd/IMG_1234.JPG", "{counter}", None, None, 7, 4, date_override=OVERRIDE
+        )
+        assert name == "0007.JPG"
+
+    def test_date_tokens_fall_back_without_source_file(self):
+        # The file does not exist, so EXIF and mtime both fail and the date
+        # falls back to now(). The shape is what matters, not the value.
+        name = compute_filename("/nonexistent/x.jpg", "{date}_{counter}", None, None, 3, 2)
+        head, counter = name.removesuffix(".jpg").rsplit("_", 1)
+        assert len(head) == 8 and head.isdigit()
+        assert counter == "03"
+
+    def test_afc_path_with_date_needs_no_file(self):
+        name = compute_filename("afc://DCIM/IMG_1.JPG", "{date}_{counter}", None, None, 1, 1)
+        head, _ = name.removesuffix(".JPG").rsplit("_", 1)
+        assert len(head) == 8 and head.isdigit()
+
+    def test_forward_slashes_flattened(self):
+        name = compute_filename("/sd/IMG_1.jpg", "sub/{original}", None, None, 1, 1)
+        assert name == "sub_IMG_1.jpg"
+
+    def test_backslashes_flattened(self):
+        name = compute_filename("/sd/IMG_1.jpg", "a\\b{original}", None, None, 1, 1)
+        assert name == "a_bIMG_1.jpg"
+
+    def test_prefix_cannot_escape_output_dir(self):
+        name = compute_filename("/sd/IMG_1.jpg", "{prefix}{original}", "../evil", None, 1, 1)
+        assert "/" not in name
+        assert name == ".._evilIMG_1.jpg"
+
+    def test_extension_preserved_from_source(self):
+        name = compute_filename("/sd/clip.MOV", "{date}", None, None, 1, 1, date_override=OVERRIDE)
+        assert name == "20260305.MOV"
+
+
+class TestResolveCollision:
+    def test_free_name_returned_as_is(self, tmp_path):
+        assert _resolve_collision(str(tmp_path), "a.jpg", set()) == "a.jpg"
+
+    def test_existing_file_gets_suffix(self, tmp_path):
+        (tmp_path / "a.jpg").write_bytes(b"x")
+        assert _resolve_collision(str(tmp_path), "a.jpg", set()) == "a_1.jpg"
+
+    def test_reserved_name_gets_suffix(self, tmp_path):
+        assert _resolve_collision(str(tmp_path), "a.jpg", {"a.jpg"}) == "a_1.jpg"
+
+    def test_increments_past_taken_suffixes(self, tmp_path):
+        (tmp_path / "a.jpg").write_bytes(b"x")
+        (tmp_path / "a_1.jpg").write_bytes(b"x")
+        assert _resolve_collision(str(tmp_path), "a.jpg", set()) == "a_2.jpg"
+
+    def test_disk_and_reserved_combine(self, tmp_path):
+        (tmp_path / "a.jpg").write_bytes(b"x")
+        assert _resolve_collision(str(tmp_path), "a.jpg", {"a_1.jpg"}) == "a_2.jpg"
+
+    def test_suffix_keeps_extension(self, tmp_path):
+        (tmp_path / "a.tar.gz").write_bytes(b"x")
+        result = _resolve_collision(str(tmp_path), "a.tar.gz", set())
+        assert result == "a.tar_1.gz"
+
+    def test_collision_checks_output_dir(self, tmp_path):
+        # A file with the same name elsewhere must not trigger a suffix.
+        other = tmp_path / "elsewhere"
+        other.mkdir()
+        (other / "a.jpg").write_bytes(b"x")
+        assert _resolve_collision(os.path.join(str(tmp_path), "out"), "a.jpg", set()) == "a.jpg"

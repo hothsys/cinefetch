@@ -1,0 +1,100 @@
+"""Unit tests for MOV reconstruction and embedded-JPEG scanning in thumbnails."""
+
+import os
+import struct
+from io import BytesIO
+
+from PIL import Image
+
+from app.thumbnails import _reconstruct_mov, _scan_largest_jpeg
+
+
+def _atom(atype: bytes, payload: bytes) -> bytes:
+    return struct.pack(">I", len(payload) + 8) + atype + payload
+
+
+def _jpeg_bytes(mode: str = "RGB", size: int = 128, grid: int = 16) -> bytes:
+    # Random colored blocks, not pixel noise: the scanner downsamples to 8x8
+    # and rejects near-flat images, which pixel noise averages into.
+    src = Image.frombytes(mode, (grid, grid), os.urandom(grid * grid * len(mode)))
+    img = src.resize((size, size), Image.NEAREST)
+    buf = BytesIO()
+    img.save(buf, format="JPEG", quality=90)
+    return buf.getvalue()
+
+
+class TestReconstructMov:
+    def test_mdat_size_patched_and_moov_appended(self):
+        ftyp = _atom(b"ftyp", b"isom" + b"\x00" * 12)
+        mdat_header = struct.pack(">I", 1000) + b"mdat"  # placeholder size
+        frame_data = b"\x11" * 100
+        head = ftyp + mdat_header + frame_data
+        tail = _atom(b"moov", b"\x22" * 12)
+
+        result = _reconstruct_mov(head, tail)
+
+        assert result is not None
+        # mdat sits right after ftyp; its size now covers the rest of head.
+        assert struct.unpack_from(">I", result, len(ftyp))[0] == len(head) - len(ftyp)
+        # moov atom (with its size field) is appended after the head.
+        assert result[len(head) :] == tail
+        assert len(result) == len(head) + len(tail)
+
+    def test_head_without_mdat_gets_moov_appended(self):
+        head = _atom(b"ftyp", b"isom" + b"\x00" * 12)
+        tail = _atom(b"moov", b"\x22" * 12)
+        assert _reconstruct_mov(head, tail) == head + tail
+
+    def test_bad_atom_size_returns_none(self):
+        head = struct.pack(">I", 4) + b"free" + b"\x00" * 8  # size < 8 is invalid
+        tail = _atom(b"moov", b"\x22" * 12)
+        assert _reconstruct_mov(head, tail) is None
+
+    def test_tail_without_moov_returns_none(self):
+        head = _atom(b"ftyp", b"isom" + b"\x00" * 12)
+        tail = _atom(b"free", b"\x22" * 12)
+        assert _reconstruct_mov(head, tail) is None
+
+    def test_moov_type_at_tail_start_without_size_field_returns_none(self):
+        # "moov" within the first 3 bytes cannot have its 4-byte size field.
+        head = _atom(b"ftyp", b"isom" + b"\x00" * 12)
+        tail = b"moov" + b"\x22" * 12
+        assert _reconstruct_mov(head, tail) is None
+
+
+class TestScanLargestJpeg:
+    def test_returns_embedded_color_jpeg(self):
+        color = _jpeg_bytes()
+        data = b"junk" + color + b"tail"
+        assert _scan_largest_jpeg(data) == color
+
+    def test_returns_largest_of_several(self):
+        small = _jpeg_bytes(size=128, grid=16)
+        large = _jpeg_bytes(size=256, grid=32)
+        assert len(small) < len(large)
+        data = small + large
+        assert _scan_largest_jpeg(data) == large
+
+    def test_grayscale_jpeg_skipped(self):
+        gray = _jpeg_bytes(mode="L", size=512, grid=32)
+        color = _jpeg_bytes(size=128, grid=16)
+        assert len(gray) > len(color)
+        data = gray + color
+        assert _scan_largest_jpeg(data) == color
+
+    def test_no_jpeg_returns_none(self):
+        assert _scan_largest_jpeg(os.urandom(10000)) is None
+
+    def test_tiny_jpeg_ignored(self):
+        # Spans under 2000 bytes are not preview candidates.
+        tiny = _jpeg_bytes(size=8, grid=2)
+        assert len(tiny) < 2000
+        assert _scan_largest_jpeg(b"x" + tiny + b"y") is None
+
+    def test_empty_buffer_returns_none(self):
+        assert _scan_largest_jpeg(b"") is None
+
+    def test_truncated_jpeg_without_eoi_returns_none(self):
+        color = _jpeg_bytes()
+        truncated = color[:-20]  # drop the EOI marker
+        assert _scan_largest_jpeg(truncated) is None
