@@ -7,5 +7,5 @@ aiofiles>=24.0.0
 pymobiledevice3>=11.66.1
 anyio>=4.14.2
 idna>=3.15
-requests>=2.33.0
+requests>=2.34.2
 certifi>=2026.10.18
