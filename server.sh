@@ -15,6 +15,13 @@ PID_FILE="$APP_DIR/.server.pid"
 PORT_FILE="$APP_DIR/.server.port"
 LOG_FILE="$APP_DIR/.server.log"
 DEFAULT_PORT=8080
+APP_TITLE="CineFetch"
+
+# app.conf is the single source of truth for the port the server binds:
+# run.py takes no port argument, app/config.py reads APP_PORT from this file.
+# Source it the same way the install scripts do (scripts/_config.sh).
+# shellcheck source=app.conf disable=SC1091
+source "$APP_DIR/app.conf"
 
 running_pid() {
   [[ -f "$PID_FILE" ]] || return 1
@@ -58,7 +65,10 @@ ensure_venv() {
 
 
 start() {
-  local port="${1:-$DEFAULT_PORT}"
+  # The port comes from app.conf (APP_PORT). There is no CLI port argument:
+  # run.py has no way to receive one, so a passed-in port could only be
+  # polled and displayed while the server bound a different port.
+  local port="${APP_PORT:-$DEFAULT_PORT}"
   local pid
   if pid="$(running_pid)"; then
     echo "$APP_TITLE is already running (PID $pid) at http://localhost:$(cat "$PORT_FILE")"
@@ -127,9 +137,9 @@ status() {
 }
 
 case "${1:-}" in
-  start)   start "${2:-}" ;;
+  start)   start ;;
   stop)    stop ;;
-  restart) stop; start "${2:-}" ;;
+  restart) stop; start ;;
   status)  status ;;
   logs)    touch "$LOG_FILE"; tail -n 50 -f "$LOG_FILE" ;;
   *)
