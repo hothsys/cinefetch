@@ -9,9 +9,10 @@ CineFetch reads iPhones over USB and any mounted card, shows the library as a fa
 Requires Python 3.10+ and `ffmpeg` (for video thumbnails: `brew install ffmpeg`).
 
 ```bash
-pip3 install -r requirements.txt
-python3 run.py
+./server.sh start
 ```
+
+The first start creates `.venv` and installs the requirements into it (about a minute). Stop with `./server.sh stop`.
 
 Your browser opens at **http://localhost:8080** (change the port with `APP_PORT` in `app.conf`). Connect an iPhone (unlocked and trusted) or insert a card, pick the volume and click **Scan**. Browse by year, select files, set an output folder, optionally choose a rename pattern, and click **Import**.
 
