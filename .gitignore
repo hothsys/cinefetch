@@ -21,3 +21,5 @@ __pycache__/
 # Test tooling
 node_modules/
 test-results/
+
+.cinefetch_cache

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="logo.svg" alt="Cinefetch logo" width="220">
+</p>
+
 <h1 align="center">CineFetch</h1>
 
 <p align="center"><em>A local web app for importing photos and videos from SD/CF cards and iPhones to a folder on your Mac, as lossless byte-for-byte copies.</em></p>
