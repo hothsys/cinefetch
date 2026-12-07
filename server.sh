@@ -93,6 +93,7 @@ start() {
   for _ in $(seq 1 2400); do
     if port_in_use "$port"; then
       echo "$APP_TITLE started in $((SECONDS - started)) s (PID $(cat "$PID_FILE")) at http://localhost:$port"
+      open_browser "http://localhost:$port"
       return 0
     fi
     if ! running_pid >/dev/null; then
