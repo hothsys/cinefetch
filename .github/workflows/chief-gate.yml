@@ -7,7 +7,7 @@ on:
   pull_request_review:
     types: [submitted, dismissed]
   workflow_run:
-    workflows: ["Tests", "Lint"]
+    workflows: ["Unit Tests", "Lint", "e2e"]
     types: [completed]
   schedule:
     - cron: "*/15 * * * *"
