@@ -7,7 +7,7 @@ Generating grid thumbnails from a phone over USB is the trickiest part of the ap
 | Format | How the thumbnail is made |
 |---|---|
 | **JPEG** | Parse the JPEG markers, extract the embedded EXIF thumbnail from the first APP1 segment, reading only ~128 KB rather than the whole file |
-| **HEIC** | Decode with pillow-heif; orientation handled specially (see below) |
+| **HEIC** | Decode with pillow-heif; grid sizes use the embedded HEIC thumbnail when it is large enough (shrink first, then rotate), otherwise a full decode; orientation handled specially (see below) |
 | **PNG / TIFF** | Decode with Pillow (partial reads tolerated via `LOAD_TRUNCATED_IMAGES`) |
 | **DNG / RAW (with preview)** | Parse the TIFF/DNG header for the embedded JPEG preview strip and read just those bytes |
 | **DNG / ProRAW (no preview)** | Scan for the largest embedded **color** JPEG; if none (48 MP ProRAW stores only grayscale maps), demosaic with rawpy |

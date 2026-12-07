@@ -201,6 +201,11 @@ def _resize_to_jpeg(img: Image.Image, max_size: int, orientation: int | None = N
         # Draft mode makes libjpeg decode at 1/2, 1/4 or 1/8 scale, never below
         # max_size, so a grid thumbnail skips most of the full-size decode.
         img.draft("RGB", (max_size, max_size))
+    if img.format == "HEIF":
+        # Shrink first: thumbnail() on a not-yet-loaded HEIC decodes the embedded
+        # thumbnail when it is large enough, instead of the full image. Rotating
+        # first would force the full decode. Resizing and rotating commute.
+        img.thumbnail((max_size, max_size), Image.LANCZOS)
     if orientation and orientation in _ORIENT_OPS:
         for op in _ORIENT_OPS[orientation]:
             img = img.transpose(op)
