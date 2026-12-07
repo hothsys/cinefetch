@@ -12,7 +12,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from app import config, logger
 from app.importer import import_files
 from app.ios_device import is_afc_path, parse_afc_path, scan_ios_device
-from app.models import ImportRequest
+from app.models import ImportProgress, ImportRequest
 from app.ranges import RangeNotSatisfiable, parse_range
 from app.scanner import scan_volume
 from app.thumbnails import get_thumbnail
@@ -265,7 +265,18 @@ async def api_import(request: ImportRequest):
     cancel_event = asyncio.Event()
 
     async def run():
-        await import_files(request, queue, cancel_event)
+        try:
+            await import_files(request, queue, cancel_event)
+        except Exception as e:
+            log.exception("Import failed: %s", request.output_dir)
+            await queue.put(
+                ImportProgress(
+                    total=len(request.files),
+                    completed=0,
+                    status="error",
+                    errors=[{"file": request.output_dir, "error": str(e)}],
+                )
+            )
 
     task = asyncio.create_task(run())
     _import_jobs[job_id] = {"task": task, "queue": queue, "cancel": cancel_event}
