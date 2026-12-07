@@ -4,8 +4,10 @@ import os
 import struct
 from io import BytesIO
 
-from PIL import Image
+import pytest
+from PIL import Image, ImageOps
 
+from app import thumbnails as t
 from app.thumbnails import _reconstruct_mov, _resize_to_jpeg, _scan_largest_jpeg
 
 
@@ -118,3 +120,40 @@ class TestResizeToJpeg:
     def test_small_image_is_not_upscaled(self):
         out = _resize_to_jpeg(Image.open(self._big_jpeg(100, 80)), 128)
         assert Image.open(BytesIO(out)).size == (100, 80)
+
+
+class TestHeicShrinksBeforeRotating:
+    """HEIC grid thumbnails must shrink before they rotate (issue #38), so the
+    embedded thumbnail can be used instead of a full decode."""
+
+    @staticmethod
+    def _heic(tmp_path, orientation):
+        pytest.importorskip("pillow_heif")
+        img = Image.new("RGB", (400, 300), (255, 0, 0))
+        img.paste((0, 0, 255), (0, 0, 200, 300))  # left half blue, right half red
+        exif = Image.Exif()
+        exif[0x0112] = orientation
+        path = tmp_path / "o.heic"
+        img.save(path, exif=exif.tobytes())
+        return path.read_bytes()
+
+    def test_shrinks_before_rotating(self, tmp_path, monkeypatch):
+        data = self._heic(tmp_path, 6)
+        seen = []
+        orig = ImageOps.exif_transpose
+
+        def spy(image, *a, **k):
+            seen.append(image.size)
+            return orig(image, *a, **k)
+
+        monkeypatch.setattr(ImageOps, "exif_transpose", spy)
+        out = t._thumbnail_from_bytes(data, 128)
+        assert seen and max(seen[0]) <= 128
+        assert max(Image.open(BytesIO(out)).size) <= 128
+
+    @pytest.mark.parametrize("orientation", [1, 3, 6, 8])
+    def test_orientation_still_applied(self, tmp_path, orientation):
+        data = self._heic(tmp_path, orientation)
+        out = Image.open(BytesIO(t._thumbnail_from_bytes(data, 128)))
+        portrait = orientation in (6, 8)
+        assert (out.height > out.width) == portrait
