@@ -218,3 +218,23 @@ async def import_files(
     )
     await progress_queue.put(progress.model_copy())
     return progress
+
+
+async def run_import_job(
+    request: ImportRequest,
+    progress_queue: asyncio.Queue,
+    cancel_event: asyncio.Event,
+) -> None:
+    """Run an import as a background job; a failure always ends the stream with an error."""
+    try:
+        await import_files(request, progress_queue, cancel_event)
+    except Exception as e:
+        log.exception("Import failed: %s", request.output_dir)
+        await progress_queue.put(
+            ImportProgress(
+                total=len(request.files),
+                completed=0,
+                status="error",
+                errors=[{"file": request.output_dir, "error": str(e)}],
+            )
+        )

@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app import config, logger
-from app.importer import import_files
+from app.importer import run_import_job
 from app.ios_device import is_afc_path, parse_afc_path, scan_ios_device
 from app.models import ImportRequest
 from app.ranges import RangeNotSatisfiable, parse_range
@@ -264,10 +264,7 @@ async def api_import(request: ImportRequest):
     queue = asyncio.Queue()
     cancel_event = asyncio.Event()
 
-    async def run():
-        await import_files(request, queue, cancel_event)
-
-    task = asyncio.create_task(run())
+    task = asyncio.create_task(run_import_job(request, queue, cancel_event))
     _import_jobs[job_id] = {"task": task, "queue": queue, "cancel": cancel_event}
     return {"job_id": job_id}
 
