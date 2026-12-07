@@ -1,9 +1,11 @@
 """Unit tests for filename computation and collision handling in the importer."""
 
+import asyncio
 import os
 from datetime import datetime
 
-from app.importer import _resolve_collision, compute_filename
+from app.importer import _resolve_collision, compute_filename, run_import_job
+from app.models import ImportRequest
 
 OVERRIDE = datetime(2026, 3, 5, 14, 30, 0)
 
@@ -110,3 +112,34 @@ class TestResolveCollision:
         other.mkdir()
         (other / "a.jpg").write_bytes(b"x")
         assert _resolve_collision(os.path.join(str(tmp_path), "out"), "a.jpg", set()) == "a.jpg"
+
+
+class TestRunImportJob:
+    def _run(self, request):
+        async def go():
+            queue = asyncio.Queue()
+            await run_import_job(request, queue, asyncio.Event())
+            items = []
+            while not queue.empty():
+                items.append(queue.get_nowait())
+            return items
+
+        return asyncio.run(go())
+
+    def test_failure_before_first_progress_queues_an_error(self, tmp_path):
+        blocker = tmp_path / "file"
+        blocker.write_text("x")
+        request = ImportRequest(files=["/sd/a.jpg"], output_dir=str(blocker / "out"))
+        items = self._run(request)
+        assert len(items) == 1
+        assert items[0].status == "error"
+        assert items[0].total == 1
+        assert items[0].errors[0]["error"]
+
+    def test_successful_import_ends_with_completed(self, tmp_path):
+        src = tmp_path / "a.jpg"
+        src.write_bytes(b"data")
+        out = tmp_path / "out"
+        items = self._run(ImportRequest(files=[str(src)], output_dir=str(out)))
+        assert items[-1].status == "completed"
+        assert (out / "a.jpg").read_bytes() == b"data"
