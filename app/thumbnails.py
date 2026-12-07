@@ -158,6 +158,33 @@ def _enforce_disk_cap(kind: str) -> None:
         pass
 
 
+def purge_legacy_layout() -> int:
+    """Delete thumbnails cached under the old layout (`thumbnails/<year>/*.jpg`).
+
+    Those files are never read again and never evicted. Only `.jpg` files in
+    folders named with four digits or `unknown` directly under the cache root
+    are removed, then the folder if it ends up empty. `grid/`, `preview/` and
+    anything else is left alone. Returns the number of files removed.
+    """
+    removed = 0
+    try:
+        entries = list(os.scandir(_DISK_CACHE_DIR))
+    except OSError:
+        return 0
+    for entry in entries:
+        legacy = (len(entry.name) == 4 and entry.name.isdigit()) or entry.name == "unknown"
+        if not legacy or entry.is_symlink() or not entry.is_dir():
+            continue
+        with suppress(OSError):
+            for f in os.scandir(entry.path):
+                if f.name.endswith(".jpg") and f.is_file(follow_symlinks=False):
+                    os.remove(f.path)
+                    removed += 1
+        with suppress(OSError):
+            os.rmdir(entry.path)
+    return removed
+
+
 def clear_disk_cache() -> int:
     """Delete all cached thumbnails (disk + in-memory). Returns files removed."""
     import shutil

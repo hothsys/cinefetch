@@ -15,7 +15,7 @@ from app.ios_device import is_afc_path, parse_afc_path, scan_ios_device
 from app.models import ImportRequest
 from app.ranges import RangeNotSatisfiable, parse_range
 from app.scanner import scan_volume
-from app.thumbnails import get_thumbnail
+from app.thumbnails import get_thumbnail, purge_legacy_layout
 from app.volumes import list_volumes, volume_events
 
 log = logger.get("server")
@@ -39,6 +39,14 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
 
 
 app.add_middleware(AccessLogMiddleware)
+
+
+@app.on_event("startup")
+async def _purge_legacy_thumbnails():
+    removed = purge_legacy_layout()
+    if removed:
+        log.info("Removed %d thumbnails from the old cache layout", removed)
+
 
 #: Set at import so /api/health can prove which process answered.
 STARTED_AT = time.time()
