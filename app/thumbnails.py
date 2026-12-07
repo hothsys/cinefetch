@@ -27,8 +27,45 @@ try:
 except ImportError:
     pass
 
-_cache: OrderedDict[str, bytes] = OrderedDict()
-_cache_max = 5000
+_GRID_SIZE = 128  # the size the grid requests; larger sizes are lightbox previews
+
+
+class _ByteCache(OrderedDict):
+    """LRU cache capped by total value bytes, oldest evicted first. Splitting
+    grid thumbnails from lightbox previews keeps 100-400 KB previews from
+    flushing the ~5 KB grid entries, and byte caps bound memory regardless of
+    entry size."""
+
+    def __init__(self, cap_bytes: int) -> None:
+        super().__init__()
+        self.cap_bytes = cap_bytes
+        self.nbytes = 0
+
+    def lookup(self, key) -> bytes | None:
+        data = self.get(key)
+        if data is not None:
+            self.move_to_end(key)
+        return data
+
+    def store(self, key, data: bytes) -> None:
+        if key in self:
+            self.nbytes -= len(self[key])
+            del self[key]
+        self[key] = data
+        self.nbytes += len(data)
+        while self.nbytes > self.cap_bytes:
+            _k, v = self.popitem(last=False)
+            self.nbytes -= len(v)
+
+
+_grid_cache: _ByteCache = _ByteCache(64 * 1024 * 1024)  # ~12,000 grid thumbnails
+_preview_cache: _ByteCache = _ByteCache(256 * 1024 * 1024)  # ~650-2,500 previews
+
+
+def _mem_cache(max_size: int) -> _ByteCache:
+    return _grid_cache if max_size <= _GRID_SIZE else _preview_cache
+
+
 # Decode/demosaic is CPU-bound and parallelizes across cores (Pillow, LibRaw,
 # and ffmpeg all release the GIL), so scale it to the machine. Device reads are
 # transport-bound (~40 MB/s over AFC), so those stay modest.
@@ -43,8 +80,10 @@ _placeholder_bytes: bytes | None = None
 # Survives server restarts so the expensive device read + decode happens once
 # per file, ever. Keyed by a hash of path + size (DCIM files are immutable).
 _DISK_CACHE_DIR = os.path.join(paths.cache_dir(), "thumbnails")
-_DISK_CACHE_CAP = 100 * 1024 * 1024  # 100 MB
-_disk_writes_since_check = 0
+# The old 100 MB disk budget is split per class: grid thumbnails are worth
+# keeping persistent, previews were pushing them out.
+_DISK_CAPS = {"grid": 75 * 1024 * 1024, "preview": 25 * 1024 * 1024}
+_disk_writes_since_check = {"grid": 0, "preview": 0}
 
 
 def _year_folder(year: int | None) -> str:
@@ -52,9 +91,13 @@ def _year_folder(year: int | None) -> str:
     return str(year) if year and year > 1900 else "unknown"
 
 
+def _disk_kind(max_size: int) -> str:
+    return "grid" if max_size <= _GRID_SIZE else "preview"
+
+
 def _disk_path(file_path: str, max_size: int, year: int | None) -> str:
     name = hashlib.sha1(f"{file_path}|{max_size}".encode()).hexdigest() + ".jpg"
-    return os.path.join(_DISK_CACHE_DIR, _year_folder(year), name)
+    return os.path.join(_DISK_CACHE_DIR, _disk_kind(max_size), _year_folder(year), name)
 
 
 def _disk_get(file_path: str, max_size: int, year: int | None) -> bytes | None:
@@ -66,7 +109,7 @@ def _disk_get(file_path: str, max_size: int, year: int | None) -> bytes | None:
 
 
 def _disk_put(file_path: str, max_size: int, data: bytes, year: int | None) -> None:
-    global _disk_writes_since_check
+    kind = _disk_kind(max_size)
     try:
         dest = _disk_path(file_path, max_size, year)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -74,19 +117,23 @@ def _disk_put(file_path: str, max_size: int, data: bytes, year: int | None) -> N
         with open(tmp, "wb") as f:
             f.write(data)
         os.replace(tmp, dest)
-        _disk_writes_since_check += 1
-        if _disk_writes_since_check >= 100:
-            _disk_writes_since_check = 0
-            _enforce_disk_cap()
+        _disk_writes_since_check[kind] += 1
+        if _disk_writes_since_check[kind] >= 100:
+            _disk_writes_since_check[kind] = 0
+            _enforce_disk_cap(kind)
     except OSError:
         pass
 
 
-def _enforce_disk_cap() -> None:
+def _enforce_disk_cap(kind: str) -> None:
+    """Evict oldest-first to 80% of this class's cap. Scoped per class, so a
+    full preview cache never evicts grid thumbnails."""
+    cap = _DISK_CAPS[kind]
+    base = os.path.join(_DISK_CACHE_DIR, kind)
     try:
         entries = []
         total = 0
-        for root, _dirs, names in os.walk(_DISK_CACHE_DIR):
+        for root, _dirs, names in os.walk(base):
             for name in names:
                 fp = os.path.join(root, name)
                 try:
@@ -95,10 +142,10 @@ def _enforce_disk_cap() -> None:
                     continue
                 entries.append((st.st_mtime, st.st_size, fp))
                 total += st.st_size
-        if total <= _DISK_CACHE_CAP:
+        if total <= cap:
             return
         entries.sort()  # oldest first
-        target = int(_DISK_CACHE_CAP * 0.8)
+        target = int(cap * 0.8)
         for _mtime, size, fp in entries:
             if total <= target:
                 break
@@ -120,7 +167,10 @@ def clear_disk_cache() -> int:
         count = len(os.listdir(_DISK_CACHE_DIR))
     with suppress(OSError):
         shutil.rmtree(_DISK_CACHE_DIR)
-    _cache.clear()
+    _grid_cache.clear()
+    _preview_cache.clear()
+    _grid_cache.nbytes = 0
+    _preview_cache.nbytes = 0
     return count
 
 
@@ -164,9 +214,8 @@ def _resize_to_jpeg(img: Image.Image, max_size: int, orientation: int | None = N
     return buf.getvalue()
 
 
-# Grid thumbnails use size 128; the lightbox requests a large size. Only do the
-# expensive full demosaic for large (on-demand preview) requests.
-_GRID_SIZE = 128  # the size the grid requests; used to also cache from a demosaic
+# Only do the expensive full demosaic for large (on-demand preview) requests;
+# a lightbox demosaic also paints the grid size back into the grid cache.
 
 
 def _demosaic_two(
@@ -416,15 +465,15 @@ async def get_thumbnail(file_path: str, max_size: int = 200, year: int | None = 
     from app.ios_device import is_afc_path
 
     cache_key = (file_path, max_size)
+    cache = _mem_cache(max_size)
     # 1. in-memory cache
-    if cache_key in _cache:
-        _cache.move_to_end(cache_key)
-        return _cache[cache_key]
+    hit = cache.lookup(cache_key)
+    if hit is not None:
+        return hit
     # 2. persistent disk cache (organized into year folders, mirroring the UI)
     disk = _disk_get(file_path, max_size, year)
     if disk is not None:
-        _cache[cache_key] = disk
-        _evict()
+        cache.store(cache_key, disk)
         return disk
 
     # 3. generate
@@ -442,8 +491,7 @@ async def get_thumbnail(file_path: str, max_size: int = 200, year: int | None = 
                     data = await asyncio.to_thread(_thumbnail_from_path, file_path, max_size)
             except Exception:
                 data = _get_placeholder()
-        _cache[cache_key] = data
-        _evict()
+        cache.store(cache_key, data)
 
     # 4. write-through to disk cache
     _disk_put(file_path, max_size, data, year)
@@ -625,9 +673,10 @@ def _thumbnail_from_exif(header_bytes: bytes, max_size: int) -> bytes | None:
 
 async def _get_thumbnail_afc(file_path: str, max_size: int, year: int | None = None) -> bytes:
     cache_key = (file_path, max_size)
-    if cache_key in _cache:
-        _cache.move_to_end(cache_key)
-        return _cache[cache_key]
+    cache = _mem_cache(max_size)
+    hit = cache.lookup(cache_key)
+    if hit is not None:
+        return hit
 
     ext = os.path.splitext(file_path)[1].lower()
 
@@ -648,8 +697,7 @@ async def _get_thumbnail_afc(file_path: str, max_size: int, year: int | None = N
                 )
         except Exception:
             data = _video_placeholder(max_size)
-        _cache[cache_key] = data
-        _evict()
+        cache.store(cache_key, data)
         return data
 
     try:
@@ -660,8 +708,7 @@ async def _get_thumbnail_afc(file_path: str, max_size: int, year: int | None = N
                 header = await get_ios_file(file_path, max_bytes=_EXIF_HEADER_SIZE)
                 data = await asyncio.to_thread(_thumbnail_from_exif, header, max_size)
                 if data:
-                    _cache[cache_key] = data
-                    _evict()
+                    cache.store(cache_key, data)
                     return data
 
             # RAW: parse the DNG/TIFF header to locate the embedded JPEG
@@ -679,8 +726,7 @@ async def _get_thumbnail_afc(file_path: str, max_size: int, year: int | None = N
                     data = await asyncio.to_thread(
                         _thumbnail_from_bytes, preview, max_size, orientation
                     )
-                    _cache[cache_key] = data
-                    _evict()
+                    cache.store(cache_key, data)
                     return data
                 # Fallback: ProRAW keeps JPEG previews in SubIFDs a few MB in;
                 # read a bounded chunk and scan for the largest embedded JPEG.
@@ -691,8 +737,7 @@ async def _get_thumbnail_afc(file_path: str, max_size: int, year: int | None = N
                     data = await asyncio.to_thread(
                         _thumbnail_from_bytes, preview, max_size, orientation
                     )
-                    _cache[cache_key] = data
-                    _evict()
+                    cache.store(cache_key, data)
                     return data
                 # No embedded color preview (ProRAW), so demosaic the full raw.
                 # This is deferred on the frontend's "expensive" queue lanes
@@ -706,17 +751,15 @@ async def _get_thumbnail_afc(file_path: str, max_size: int, year: int | None = N
                 # Reuse the same decode to also populate the grid thumbnail, so a
                 # lightbox demosaic paints its result back to the grid cell.
                 if grid is not None:
-                    _cache[(file_path, _GRID_SIZE)] = grid
+                    _grid_cache.store((file_path, _GRID_SIZE), grid)
                     _disk_put(file_path, _GRID_SIZE, grid, year)
-                _cache[cache_key] = data
-                _evict()
+                cache.store(cache_key, data)
                 return data
             else:
                 file_bytes = await get_ios_file(file_path)
     except Exception:
         data = _raw_placeholder(max_size) if ext in RAW_EXTENSIONS else _get_placeholder()
-        _cache[cache_key] = data
-        _evict()
+        cache.store(cache_key, data)
         return data
 
     async with _process_semaphore:
@@ -730,11 +773,5 @@ async def _get_thumbnail_afc(file_path: str, max_size: int, year: int | None = N
         except Exception:
             data = _raw_placeholder(max_size) if ext in RAW_EXTENSIONS else _get_placeholder()
 
-    _cache[cache_key] = data
-    _evict()
+    cache.store(cache_key, data)
     return data
-
-
-def _evict():
-    while len(_cache) > _cache_max:
-        _cache.popitem(last=False)

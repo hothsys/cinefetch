@@ -6,8 +6,8 @@ Reading and decoding files off an iPhone is slow (~40 MB/s, plus RAW/video decod
 
 | Cache | Location | Survives restart? | What it stores |
 |---|---|---|---|
-| Thumbnail (memory) | Python `OrderedDict` (LRU, 5000 entries) | ❌ | Recently used thumbnail JPEG bytes |
-| Thumbnail (disk) | `.cinefetch_cache/thumbnails/*.jpg` | ✅ | All generated thumbnails, up to 100 MB |
+| Thumbnail (memory) | Two `OrderedDict` LRUs capped by bytes: grid 64 MB, preview 256 MB | ❌ | Recently used grid thumbnails (size 128) and lightbox previews (larger sizes) |
+| Thumbnail (disk) | `.cinefetch_cache/thumbnails/{grid,preview}/<year>/*.jpg` | ✅ | All generated thumbnails, 75 MB grid and 25 MB preview |
 | Thumbnail (browser) | Browser HTTP cache (`Cache-Control: max-age`) | browser-managed | Thumbnail responses, keyed by URL |
 | Deleted-photos list | `.cinefetch_cache/trashed_<udid>.json` (+ memory) | ✅ | Trashed paths + DB signature |
 | Output directory | Browser `localStorage` | ✅ | Last-used import folder |
@@ -25,9 +25,9 @@ GET /api/thumbnail
 
 ## Disk cache details
 
-- **Layout**: organized into year subfolders mirroring the UI taxonomy: `.cinefetch_cache/thumbnails/<year>/<hash>.jpg` (files with no usable capture date go in `unknown/`). The capture year is passed from the frontend (which already has it) as a `?year=` query param, so no extra device round-trips.
+- **Layout**: organized into year subfolders mirroring the UI taxonomy: `.cinefetch_cache/thumbnails/<grid|preview>/<year>/<hash>.jpg` (files with no usable capture date go in `unknown/`). The capture year is passed from the frontend (which already has it) as a `?year=` query param, so no extra device round-trips.
 - **Key**: SHA-1 of `path + size` (the filename). DCIM files are immutable, so the path uniquely identifies content; the year only chooses the folder.
-- **Cap**: 100 MB. When exceeded, oldest files are evicted (checked every 100 writes) down to ~80 MB.
+- **Cap**: 100 MB total, split 75 MB grid and 25 MB preview. Each class is checked every 100 writes of that class; when over its cap, its oldest files are evicted down to 80% of that cap. A full preview cache never evicts grid thumbnails. The memory caps are code constants, not settings.
 - **Atomic writes**: written to a `.tmp` file then renamed, so a crash can't leave a corrupt entry.
 
 ## Browser cache + cache-buster
