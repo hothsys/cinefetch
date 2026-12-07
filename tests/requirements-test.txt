@@ -2,6 +2,6 @@
 # requirements.txt so the unit-tests CI job stays fast: it does not need the
 # server (fastapi/uvicorn) or the native imaging stacks (rawpy, pillow-heif,
 # pymobiledevice3).
-pytest>=8.0
+pytest>=9.2.0
 pydantic>=2.14.4
 pillow>=10.0.0
