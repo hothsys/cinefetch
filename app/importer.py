@@ -15,6 +15,10 @@ except ImportError:
     Image = None
 
 PARALLEL_COPIES = 6
+# Edit and metadata files that sit beside a photo or video: .AAE holds iOS
+# edits (crops, filters, the slow-motion section), .THM a thumbnail, .XMP
+# metadata. They travel with their media so an import is complete.
+SIDECAR_EXTENSIONS = {".aae", ".thm", ".xmp"}
 
 
 def _extract_date(file_path: str) -> str | None:
@@ -142,6 +146,35 @@ async def _copy_one(source: str, dest: str) -> str | None:
     return None
 
 
+async def _find_sidecars(source: str) -> list[str]:
+    """Sidecar files beside a source file. An edited iPhone photo (IMG_E1234)
+    keeps its edit recipe under the original number (IMG_1234.AAE)."""
+    from app.ios_device import parse_afc_path
+
+    folder, name = source.rsplit("/", 1)
+    stem = os.path.splitext(name)[0]
+    stems = {stem}
+    if stem.startswith("IMG_E"):
+        stems.add("IMG_" + stem[len("IMG_E") :])
+
+    if is_afc_path(source):
+        from app.afc_pool import pooled_afc
+
+        udid, device_path = parse_afc_path(source)
+        device_folder = os.path.dirname(device_path)
+        async with pooled_afc(udid, f"sidecars {source}") as afc:
+            names = await afc.listdir(device_folder + "/")
+    else:
+        names = await asyncio.to_thread(os.listdir, folder)
+
+    found = {}
+    for n in sorted(names):
+        base, ext = os.path.splitext(n)
+        if base in stems and ext.lower() in SIDECAR_EXTENSIONS:
+            found.setdefault(ext.lower(), f"{folder}/{n}")
+    return list(found.values())
+
+
 async def import_files(
     request: ImportRequest,
     progress_queue: asyncio.Queue,
@@ -188,6 +221,18 @@ async def import_files(
             if cancel_event.is_set():
                 return
             err = await _copy_one(source, dest)
+
+        if not err and not cancel_event.is_set():
+            async with sem:
+                try:
+                    for side in await _find_sidecars(source):
+                        side_ext = os.path.splitext(side)[1]
+                        side_dest = os.path.splitext(dest)[0] + side_ext
+                        side_err = await _copy_one(side, side_dest)
+                        if side_err:
+                            errors.append({"file": side, "error": side_err})
+                except Exception as e:
+                    errors.append({"file": source, "error": f"sidecar lookup failed: {e}"})
 
         async with lock:
             completed += 1

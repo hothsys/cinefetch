@@ -143,3 +143,105 @@ class TestRunImportJob:
         items = self._run(ImportRequest(files=[str(src)], output_dir=str(out)))
         assert items[-1].status == "completed"
         assert (out / "a.jpg").read_bytes() == b"data"
+
+
+class TestSidecars:
+    def _run(self, request):
+        async def go():
+            queue = asyncio.Queue()
+            await run_import_job(request, queue, asyncio.Event())
+            items = []
+            while not queue.empty():
+                items.append(queue.get_nowait())
+            return items
+
+        return asyncio.run(go())
+
+    def test_sidecars_travel_with_their_media(self, tmp_path):
+        src = tmp_path / "src"
+        src.mkdir()
+        (src / "IMG_1.MOV").write_bytes(b"mov")
+        (src / "IMG_1.AAE").write_bytes(b"aae")
+        (src / "IMG_1.THM").write_bytes(b"thm")
+        (src / "IMG_1.XMP").write_bytes(b"xmp")
+        (src / "IMG_2.AAE").write_bytes(b"other")
+        out = tmp_path / "out"
+        items = self._run(ImportRequest(files=[str(src / "IMG_1.MOV")], output_dir=str(out)))
+        assert items[-1].status == "completed"
+        assert sorted(p.name for p in out.iterdir()) == [
+            "IMG_1.AAE",
+            "IMG_1.MOV",
+            "IMG_1.THM",
+            "IMG_1.XMP",
+        ]
+        assert (out / "IMG_1.AAE").read_bytes() == b"aae"
+
+    def test_sidecar_follows_the_renamed_media(self, tmp_path):
+        src = tmp_path / "src"
+        src.mkdir()
+        (src / "IMG_1.MOV").write_bytes(b"mov")
+        (src / "IMG_1.AAE").write_bytes(b"aae")
+        out = tmp_path / "out"
+        request = ImportRequest(
+            files=[str(src / "IMG_1.MOV")],
+            output_dir=str(out),
+            rename_pattern="{prefix}{counter}",
+            prefix="trip_",
+            counter_start=7,
+            counter_padding=3,
+        )
+        self._run(request)
+        assert sorted(p.name for p in out.iterdir()) == ["trip_007.AAE", "trip_007.MOV"]
+
+    def test_edited_photo_gets_the_original_numbers_sidecar(self, tmp_path):
+        src = tmp_path / "src"
+        src.mkdir()
+        (src / "IMG_E5.JPG").write_bytes(b"jpg")
+        (src / "IMG_5.AAE").write_bytes(b"aae")
+        out = tmp_path / "out"
+        self._run(ImportRequest(files=[str(src / "IMG_E5.JPG")], output_dir=str(out)))
+        assert sorted(p.name for p in out.iterdir()) == ["IMG_E5.AAE", "IMG_E5.JPG"]
+
+    def test_media_without_sidecars_imports_alone(self, tmp_path):
+        src = tmp_path / "a.jpg"
+        src.write_bytes(b"data")
+        out = tmp_path / "out"
+        items = self._run(ImportRequest(files=[str(src)], output_dir=str(out)))
+        assert items[-1].status == "completed"
+        assert [p.name for p in out.iterdir()] == ["a.jpg"]
+
+    def test_phone_sidecars_are_found_and_copied(self, tmp_path, monkeypatch):
+        from app import importer
+
+        class FakeAfc:
+            async def listdir(self, folder):
+                assert folder == "/DCIM/100APPLE/"
+                return ["IMG_9.MOV", "IMG_9.AAE", "IMG_8.AAE"]
+
+        class FakePooled:
+            def __init__(self, udid, label=""):
+                pass
+
+            async def __aenter__(self):
+                return FakeAfc()
+
+            async def __aexit__(self, *exc):
+                return False
+
+        copied = []
+
+        async def fake_copy_ios_file(path, dest):
+            copied.append(path)
+            with open(dest, "wb") as f:
+                f.write(b"x")
+
+        monkeypatch.setattr("app.afc_pool.pooled_afc", FakePooled)
+        monkeypatch.setattr("app.ios_device.copy_ios_file", fake_copy_ios_file)
+        found = asyncio.run(importer._find_sidecars("afc://udid-1/DCIM/100APPLE/IMG_9.MOV"))
+        assert found == ["afc://udid-1/DCIM/100APPLE/IMG_9.AAE"]
+        out = tmp_path / "out"
+        items = self._run(
+            ImportRequest(files=["afc://udid-1/DCIM/100APPLE/IMG_9.MOV"], output_dir=str(out))
+        )
+        assert items[-1].status == "completed"
+        assert sorted(p.name for p in out.iterdir()) == ["IMG_9.AAE", "IMG_9.MOV"]
