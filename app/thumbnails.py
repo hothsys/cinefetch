@@ -74,6 +74,17 @@ _local_semaphore = asyncio.Semaphore(max(4, _CPU - 4))  # SD/CF: read fast, deco
 _afc_download_semaphore = asyncio.Semaphore(6)  # iPhone reads: transport-bound
 _process_semaphore = asyncio.Semaphore(max(4, _CPU - 4))  # decode/demosaic across cores
 
+
+def semaphore_stats() -> dict:
+    """Available permits per thumbnail semaphore (0 means saturated), for
+    /api/debug/pool (#92). Reads the private counter; debug use only."""
+    return {
+        "local": _local_semaphore._value,
+        "afc_download": _afc_download_semaphore._value,
+        "process": _process_semaphore._value,
+    }
+
+
 _placeholder_bytes: bytes | None = None
 
 # --- Persistent on-disk thumbnail cache ---------------------------------

@@ -43,6 +43,10 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
         elapsed = time.time() - start
         if path.startswith("/api/"):
             log.info("%s %s → %d (%.2fs)", request.method, path, response.status_code, elapsed)
+            if elapsed > 5:
+                log.warning(
+                    "Slow /api response start: %s %s took %.2fs", request.method, path, elapsed
+                )
         if path.startswith("/static/"):
             response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
         return response
@@ -197,6 +201,21 @@ MIME_TYPES = {
     ".mts": "video/mp2t",
     ".avi": "video/x-msvideo",
 }
+
+
+@app.get("/api/debug/pool")
+async def api_debug_pool():
+    """Localhost-only snapshot of the phone connection pool, the thumbnail
+    semaphores, and pending asyncio tasks, for diagnosing wedges (#92)."""
+    from app.afc_pool import pool_stats
+    from app.thumbnails import semaphore_stats
+
+    tasks: dict[str, int] = {}
+    for task in asyncio.all_tasks():
+        coro = task.get_coro()
+        name = getattr(coro, "__qualname__", None) or task.get_name()
+        tasks[name] = tasks.get(name, 0) + 1
+    return {"pools": pool_stats(), "semaphores": semaphore_stats(), "tasks": tasks}
 
 
 @app.get("/api/file")
