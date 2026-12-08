@@ -218,8 +218,14 @@ AFC_CLOSE_TIMEOUT = 5
 # connection when the consumer has not taken a chunk for this long; a browser
 # that still wants the video sends a fresh Range request, which is normal
 # media behavior.
-STREAM_IDLE_TIMEOUT = 20
+STREAM_IDLE_TIMEOUT = 5
 STREAM_BUFFER_CHUNKS = 2
+# Cap concurrent video streams so scrubbing or a seek storm cannot fill every
+# pool slot and starve thumbnails and other short reads (#96). One playing
+# video needs 1-3 slots; beyond the cap, extra stream requests queue here
+# instead of inside the pool.
+VIDEO_STREAM_LIMIT = 4
+_video_stream_slots = asyncio.Semaphore(VIDEO_STREAM_LIMIT)
 
 
 async def _phone_read(coro, timeout: float, what: str):
@@ -483,7 +489,7 @@ async def stream_ios_file(
     async def produce() -> None:
         item = done
         try:
-            async with pooled_afc(udid, f"stream {path}") as afc:
+            async with _video_stream_slots, pooled_afc(udid, f"stream {path}") as afc:
                 info = await _phone_read(afc.stat(device_path), AFC_READ_TIMEOUT, f"stream {path}")
                 file_size = info.get("st_size", 0)
                 last = file_size - 1 if end is None else min(end, file_size - 1)

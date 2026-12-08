@@ -236,16 +236,72 @@ def test_abandoned_streams_free_the_pool_for_the_next_view(monkeypatch):
             gen = ios_device.stream_ios_file("afc://udid-1/DCIM/IMG_1.MOV")
             await gen.__anext__()
             gens.append(gen)
-        assert pool.stats()["idle"] == 0
+        # The video stream cap keeps the extra streams out of the pool: only
+        # VIDEO_STREAM_LIMIT connections are ever created for 8 streams, and
+        # the extra streams reuse them once the idle timeout frees them.
+        assert pool.stats()["created"] == ios_device.VIDEO_STREAM_LIMIT
 
-        for _ in range(100):
-            if pool.stats()["idle"] == afc_pool.POOL_SIZE:
+        for _ in range(200):
+            if pool.stats()["idle"] == ios_device.VIDEO_STREAM_LIMIT:
                 break
             await asyncio.sleep(0.05)
-        assert pool.stats()["idle"] == afc_pool.POOL_SIZE
+        assert pool.stats()["idle"] == ios_device.VIDEO_STREAM_LIMIT
 
         # The next view (a year switch pulls file stats and thumbnails) works.
         assert await ios_device.get_ios_file_size("afc://udid-1/DCIM/IMG_1.MOV") == 100
+        for gen in gens:
+            await gen.aclose()
+
+    try:
+        asyncio.run(run())
+    finally:
+        afc_pool._pools.pop("udid-1", None)
+
+
+def test_video_stream_cap_leaves_pool_slots_for_other_reads(monkeypatch):
+    """#96: scrubbing a video can open many range streams. Past the cap, the
+    extra streams wait on the video semaphore, not on the pool, so thumbnails
+    and other short reads always have slots available."""
+    monkeypatch.setattr(ios_device, "STREAM_IDLE_TIMEOUT", 30)
+    monkeypatch.setattr(
+        ios_device, "_video_stream_slots", asyncio.Semaphore(ios_device.VIDEO_STREAM_LIMIT)
+    )
+    pool = afc_pool.AfcPool("udid-1")
+
+    async def fake_create(self):
+        return HungAfc()
+
+    monkeypatch.setattr(afc_pool.AfcPool, "_create_connection", fake_create)
+    monkeypatch.setitem(afc_pool._pools, "udid-1", pool)
+
+    async def run():
+        gens = [
+            ios_device.stream_ios_file("afc://udid-1/DCIM/IMG_1.MOV")
+            for _ in range(ios_device.VIDEO_STREAM_LIMIT + 2)
+        ]
+        # The first streams park on the full chunk buffer, each holding its
+        # pool connection and its video slot.
+        for gen in gens[: ios_device.VIDEO_STREAM_LIMIT]:
+            await gen.__anext__()
+        # Streams past the cap wait on the video semaphore, so their first
+        # chunk never arrives while the capped streams hold their slots.
+        extra = [
+            asyncio.create_task(gen.__anext__()) for gen in gens[ios_device.VIDEO_STREAM_LIMIT :]
+        ]
+        await asyncio.sleep(0.1)
+        assert not any(task.done() for task in extra)
+        # Only the capped number of streams hold pool slots; the rest wait
+        # outside the pool, so no pool waiter is queued behind them.
+        assert pool.stats()["created"] == ios_device.VIDEO_STREAM_LIMIT
+        assert pool.stats()["waiters"] == 0
+        # A thumbnail-style read still gets a slot right away.
+        assert (
+            await asyncio.wait_for(ios_device.get_ios_file_size("afc://udid-1/DCIM/IMG_1.MOV"), 1)
+            == 100
+        )
+        for task in extra:
+            task.cancel()
+        await asyncio.gather(*extra, return_exceptions=True)
         for gen in gens:
             await gen.aclose()
 

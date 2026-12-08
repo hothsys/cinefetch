@@ -10,9 +10,8 @@ _lock = asyncio.Lock()
 POOL_SIZE = 8
 # Log when an acquire waits this long: a wedge queues acquirers silently (#92).
 SLOW_ACQUIRE_LOG_AFTER = 3
-# Bound the usbmux/lockdown handshake: it has no timeout of its own, and it
-# runs under the create lock, so a hung phone would otherwise deadlock every
-# future acquire (#92).
+# Bound the usbmux/lockdown handshake: it has no timeout of its own, so a hung
+# phone would otherwise park an acquirer forever (#92).
 CONNECTION_CREATE_TIMEOUT = 15
 # A waiter parked on the idle queue re-checks whether it may create a
 # connection this often. Without the re-check, a discarded connection leaves
@@ -32,7 +31,6 @@ class AfcPool:
         self.udid = udid
         self._queue: asyncio.Queue = asyncio.Queue(maxsize=POOL_SIZE)
         self._created = 0
-        self._create_lock = asyncio.Lock()
         self._waiters = 0
         self._holders: dict[int, tuple[str, float]] = {}
 
@@ -87,16 +85,28 @@ class AfcPool:
 
     async def _acquire_once(self):
         while True:
-            async with self._create_lock:
-                if self._created < POOL_SIZE:
-                    self._created += 1
-                    try:
-                        return await asyncio.wait_for(
-                            self._create_connection(), CONNECTION_CREATE_TIMEOUT
-                        )
-                    except Exception:
-                        self._created -= 1
-                        raise
+            # Reuse an idle connection first. Opening a new one costs a full
+            # usbmux/lockdown handshake, and a discard (e.g. a closed video
+            # stream) leaves _created below POOL_SIZE, so checking capacity
+            # first would make every later acquire pay that handshake even
+            # while idle connections sit in the queue (#97).
+            try:
+                return self._queue.get_nowait()
+            except asyncio.QueueEmpty:
+                pass
+            if self._created < POOL_SIZE:
+                # Reserve the slot synchronously: there is no await between the
+                # check and the increment, so no two acquirers can reserve the
+                # same slot. The handshake then runs outside any shared lock,
+                # so one slow handshake cannot stall every other acquirer (#97).
+                self._created += 1
+                try:
+                    return await asyncio.wait_for(
+                        self._create_connection(), CONNECTION_CREATE_TIMEOUT
+                    )
+                except BaseException:
+                    self._created -= 1
+                    raise
 
             try:
                 return await asyncio.wait_for(self._queue.get(), ACQUIRE_RECHECK_INTERVAL)
@@ -120,16 +130,16 @@ class AfcPool:
             await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _create_and_enqueue(self):
-        async with self._create_lock:
-            if self._created >= POOL_SIZE:
-                return
-            self._created += 1
+        # Same synchronous reserve as _acquire_once: no await between the check
+        # and the increment, so warm-up creators cannot over-reserve.
+        if self._created >= POOL_SIZE:
+            return
+        self._created += 1
         try:
             afc = await self._create_connection()
             await self.release(afc)
-        except Exception:
-            async with self._create_lock:
-                self._created -= 1
+        except BaseException:
+            self._created -= 1
 
 
 def pool_stats() -> dict:
@@ -164,8 +174,7 @@ class pooled_afc:
             # The connection may be broken. Count the slot as freed no matter
             # how the close ends: a wedged phone can hang it forever, and the
             # close is best-effort (#96).
-            async with self.pool._create_lock:
-                self.pool._created -= 1
+            self.pool._created -= 1
             try:
                 await asyncio.wait_for(self.afc.__aexit__(None, None, None), TEARDOWN_TIMEOUT)
             except Exception:
