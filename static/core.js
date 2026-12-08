@@ -30,6 +30,20 @@ const $$ = (sel) => document.querySelectorAll(sel);
 // thumbnail from a previous session (thumbnails are cheap to regenerate).
 const CACHE_BUST = Date.now();
 
+// Stand-ins for files whose preview could not be made. Drawn here as vector images,
+// so they stay sharp at any screen density and cost no request per card.
+const _svgUri = (body) =>
+  `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#1c1c21"/>${body}</svg>`)}`;
+const PLACEHOLDER_SRC = {
+  image: _svgUri(
+    '<g fill="none" stroke="#787878" stroke-width="3" stroke-linejoin="round"><rect x="22" y="28" width="56" height="44" rx="4"/><path d="M22 64l16-16 12 12 8-8 20 20"/></g><circle cx="62" cy="42" r="5" fill="#787878"/>',
+  ),
+  video: _svgUri(
+    '<circle cx="50" cy="50" r="28" fill="none" stroke="#646464" stroke-width="3"/><path d="M43 36l24 14-24 14z" fill="#c8c8c8"/>',
+  ),
+};
+const placeholderFor = (type) => (type === "video" ? PLACEHOLDER_SRC.video : PLACEHOLDER_SRC.image);
+
 // --- Virtual Scroll State ---
 
 const vs = {

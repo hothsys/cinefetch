@@ -1,5 +1,12 @@
 // --- Virtual Scroll Grid ---
 
+// Grid thumbnail size to request: the cell width times the screen's pixel density,
+// rounded up to a size the server makes (app/thumbnails.py _GRID_SIZES).
+function gridThumbSize() {
+  const px = (vs.cellW || 138) * (window.devicePixelRatio || 1);
+  return px <= 256 ? 256 : 384;
+}
+
 function computeLayout() {
   const main = $("#grid-container");
   const w = main.clientWidth - 48;
@@ -177,10 +184,12 @@ function _pumpThumbs() {
       done();
     };
     img.onerror = () => {
-      img.style.display = "none";
+      // No preview (the server answers 404 and caches nothing): show the placeholder
+      img.onerror = null;
+      img.src = placeholderFor(cell.dataset.type);
       done();
     };
-    img.src = `/api/thumbnail?path=${encodeURIComponent(cell.dataset.path)}&size=128&year=${cell.dataset.year}&v=${CACHE_BUST}`;
+    img.src = `/api/thumbnail?path=${encodeURIComponent(cell.dataset.path)}&size=${gridThumbSize()}&year=${cell.dataset.year}&v=${CACHE_BUST}`;
     wrapper.prepend(img);
   }
 }
@@ -221,7 +230,7 @@ function scheduleWarm(token) {
     img.onerror = done;
     // Already-cached thumbnails return instantly from the browser cache;
     // uncached ones (incl. ProRAW that must be demosaiced) generate now.
-    img.src = `/api/thumbnail?path=${encodeURIComponent(file.path)}&size=128&year=${fileYear(file)}&v=${CACHE_BUST}`;
+    img.src = `/api/thumbnail?path=${encodeURIComponent(file.path)}&size=${gridThumbSize()}&year=${fileYear(file)}&v=${CACHE_BUST}`;
   }
   if (_warmActive === 0 && _warmIndex < filtered.length) {
     setTimeout(() => scheduleWarm(token), 400);

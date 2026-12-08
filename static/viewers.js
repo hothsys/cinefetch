@@ -47,7 +47,8 @@ function renderLightbox(file) {
     // Show cached thumbnail instantly while full-res loads
     const preview = document.createElement("img");
     preview.className = "lightbox-preview-img";
-    preview.src = `/api/thumbnail?path=${encodedPath}&size=128&year=${fileYear(file)}&v=${CACHE_BUST}`;
+    preview.src = `/api/thumbnail?path=${encodedPath}&size=${gridThumbSize()}&year=${fileYear(file)}&v=${CACHE_BUST}`;
+    preview.onerror = () => preview.remove(); // no preview yet; the full image follows
     content.appendChild(preview);
 
     const isRaw = file.file_type === "raw";
