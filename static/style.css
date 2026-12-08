@@ -512,7 +512,10 @@ main {
   transition: color 0.2s;
 }
 
-.lightbox-close:hover {
+/* The extra class beats the app-wide button:hover:not(:disabled) rule on
+   specificity; without it the arrows' transform and background flip on hover
+   and they flicker out from under the cursor (#85). */
+.lightbox .lightbox-close:hover {
   color: #fff;
   background: transparent;
   transform: none;
@@ -538,7 +541,7 @@ main {
   transition: all 0.2s;
 }
 
-.lightbox-nav:hover {
+.lightbox .lightbox-nav:hover {
   background: rgba(255, 255, 255, 0.15);
   color: #fff;
   transform: translateY(-50%);

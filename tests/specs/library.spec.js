@@ -53,6 +53,25 @@ test("lightbox opens from the preview button", async ({ page }) => {
   await expect(page.locator("#lightbox-filename")).toContainText("IMG_");
 });
 
+test("lightbox nav arrows keep their own hover styles", async ({ page }) => {
+  await scan(page);
+  await page.locator(".cell .preview-btn").first().click();
+  await expect(page.locator("#lightbox")).toBeVisible();
+  for (const sel of [".lightbox-prev", ".lightbox-next"]) {
+    const nav = page.locator(sel);
+    await nav.hover();
+    await page.waitForTimeout(300); // let the 0.2s transition settle
+    const styles = await nav.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { transform: cs.transform, background: cs.backgroundColor };
+    });
+    // The arrow stays vertically centered: translateY(-50%) of its 48px height.
+    expect(styles.transform).toBe("matrix(1, 0, 0, 1, 0, -24)");
+    // The translucent hover background wins over the app-wide button hover.
+    expect(styles.background).toBe("rgba(255, 255, 255, 0.15)");
+  }
+});
+
 test("select all and import copies the files", async ({ page }) => {
   await scan(page);
   // The year sidebar defaults to the newest year and Select All works within
