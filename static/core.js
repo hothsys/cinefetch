@@ -70,7 +70,7 @@ function formatBytes(bytes) {
   const k = 1024;
   const sizes = ["B", "KB", "MB", "GB", "TB"];
   const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return (bytes / k ** i).toFixed(i > 0 ? 1 : 0) + " " + sizes[i];
+  return `${(bytes / k ** i).toFixed(i > 0 ? 1 : 0)} ${sizes[i]}`;
 }
 
 function escapeHtml(str) {
