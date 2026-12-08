@@ -13,6 +13,11 @@ SLOW_ACQUIRE_LOG_AFTER = 3
 # runs under the create lock, so a hung phone would otherwise deadlock every
 # future acquire (#92).
 CONNECTION_CREATE_TIMEOUT = 15
+# A waiter parked on the idle queue re-checks whether it may create a
+# connection this often. Without the re-check, a discarded connection leaves
+# parked waiters asleep forever, shrinking the pool until new requests arrive
+# (#94).
+ACQUIRE_RECHECK_INTERVAL = 5
 
 log = logger.get("afc_pool")
 
@@ -68,18 +73,22 @@ class AfcPool:
             raise
 
     async def _acquire_once(self):
-        async with self._create_lock:
-            if self._created < POOL_SIZE:
-                self._created += 1
-                try:
-                    return await asyncio.wait_for(
-                        self._create_connection(), CONNECTION_CREATE_TIMEOUT
-                    )
-                except Exception:
-                    self._created -= 1
-                    raise
+        while True:
+            async with self._create_lock:
+                if self._created < POOL_SIZE:
+                    self._created += 1
+                    try:
+                        return await asyncio.wait_for(
+                            self._create_connection(), CONNECTION_CREATE_TIMEOUT
+                        )
+                    except Exception:
+                        self._created -= 1
+                        raise
 
-        return await self._queue.get()
+            try:
+                return await asyncio.wait_for(self._queue.get(), ACQUIRE_RECHECK_INTERVAL)
+            except asyncio.TimeoutError:
+                continue  # a discard may have freed create capacity; re-check
 
     async def release(self, afc):
         try:

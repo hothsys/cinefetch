@@ -3,8 +3,10 @@ import os
 from collections.abc import AsyncGenerator
 from contextlib import suppress
 
-from app import paths
+from app import logger, paths
 from app.models import ALL_EXTENSIONS, FileEntry, VolumeInfo, classify_file_type
+
+log = logger.get("ios_device")
 
 AFC_PREFIX = "afc://"
 
@@ -209,6 +211,15 @@ PHOTO_WAL_TIMEOUT = 15
 # Closing a file handle is best-effort cleanup: a wedged phone must not hang
 # it, or the pooled connection leaks even when the read itself timed out (#90).
 AFC_CLOSE_TIMEOUT = 5
+# A stream whose consumer stops taking chunks (paused video, closed lightbox,
+# background tab) holds its pooled connection while parked between chunks,
+# where no read timeout applies, and the stalled send buffer keeps the server
+# from noticing the client went away (#94). The stream producer releases the
+# connection when the consumer has not taken a chunk for this long; a browser
+# that still wants the video sends a fresh Range request, which is normal
+# media behavior.
+STREAM_IDLE_TIMEOUT = 20
+STREAM_BUFFER_CHUNKS = 2
 
 
 async def _fclose_best_effort(afc, handle) -> None:
@@ -445,37 +456,83 @@ async def _read_head_tail(
 async def stream_ios_file(
     path: str, start: int = 0, end: int | None = None, chunk_size: int = 1024 * 1024
 ):
-    """Stream a device file, or the inclusive byte span start..end of it."""
+    """Stream a device file, or the inclusive byte span start..end of it.
+
+    A producer task owns the pooled connection and hands chunks over through a
+    small buffer. If the consumer stops taking chunks for STREAM_IDLE_TIMEOUT
+    (paused or abandoned playback), the producer releases the connection and
+    ends the stream instead of holding the slot forever (#94).
+    """
     from app.afc_pool import pooled_afc
 
     udid, device_path = parse_afc_path(path)
-    async with pooled_afc(udid) as afc:
-        info = await asyncio.wait_for(afc.stat(device_path), AFC_READ_TIMEOUT)
-        file_size = info.get("st_size", 0)
-        last = file_size - 1 if end is None else min(end, file_size - 1)
-        handle = await asyncio.wait_for(afc.fopen(device_path), AFC_READ_TIMEOUT)
+    queue: asyncio.Queue = asyncio.Queue(maxsize=STREAM_BUFFER_CHUNKS)
+    done = object()
+
+    async def produce() -> None:
+        item = done
         try:
-            if start > 0 and not await _afc_seek(afc, handle, start):
-                # No seek support: read and discard up to the start.
-                skipped = 0
-                while skipped < start:
-                    chunk = await asyncio.wait_for(
-                        afc.fread(handle, min(4 * 1024 * 1024, start - skipped)),
-                        AFC_READ_TIMEOUT,
-                    )
-                    if not chunk:
-                        return
-                    skipped += len(chunk)
-            remaining = last - start + 1
-            while remaining > 0:
-                to_read = min(chunk_size, remaining)
-                chunk = await asyncio.wait_for(afc.fread(handle, to_read), AFC_READ_TIMEOUT)
-                if not chunk:
-                    break
-                remaining -= len(chunk)
-                yield chunk
+            async with pooled_afc(udid) as afc:
+                info = await asyncio.wait_for(afc.stat(device_path), AFC_READ_TIMEOUT)
+                file_size = info.get("st_size", 0)
+                last = file_size - 1 if end is None else min(end, file_size - 1)
+                handle = await asyncio.wait_for(afc.fopen(device_path), AFC_READ_TIMEOUT)
+                try:
+                    if start > 0 and not await asyncio.wait_for(
+                        _afc_seek(afc, handle, start), AFC_READ_TIMEOUT
+                    ):
+                        # No seek support: read and discard up to the start.
+                        skipped = 0
+                        while skipped < start:
+                            chunk = await asyncio.wait_for(
+                                afc.fread(handle, min(4 * 1024 * 1024, start - skipped)),
+                                AFC_READ_TIMEOUT,
+                            )
+                            if not chunk:
+                                return
+                            skipped += len(chunk)
+                    remaining = last - start + 1
+                    while remaining > 0:
+                        to_read = min(chunk_size, remaining)
+                        chunk = await asyncio.wait_for(afc.fread(handle, to_read), AFC_READ_TIMEOUT)
+                        if not chunk:
+                            break
+                        remaining -= len(chunk)
+                        try:
+                            await asyncio.wait_for(queue.put(chunk), STREAM_IDLE_TIMEOUT)
+                        except asyncio.TimeoutError:
+                            log.warning(
+                                "Stream idle >%ds, releasing phone connection: %s",
+                                STREAM_IDLE_TIMEOUT,
+                                path,
+                            )
+                            return
+                finally:
+                    await _fclose_best_effort(afc, handle)
+        except Exception as exc:
+            # Deliver the failure to the consumer so it sees the same error a
+            # direct read would have raised.
+            item = exc
         finally:
-            await _fclose_best_effort(afc, handle)
+            # The slot is already released by now, so this put must not hang
+            # the producer when the consumer has gone away.
+            with suppress(BaseException):
+                await asyncio.wait_for(queue.put(item), STREAM_IDLE_TIMEOUT)
+
+    producer = asyncio.create_task(produce())
+    try:
+        while True:
+            item = await queue.get()
+            if item is done:
+                return
+            if isinstance(item, BaseException):
+                raise item
+            yield item
+    finally:
+        if not producer.done():
+            producer.cancel()
+        with suppress(BaseException):
+            await producer
 
 
 async def get_ios_file_size(path: str) -> int:

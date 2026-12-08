@@ -13,12 +13,26 @@ function openLightbox(file) {
 function closeLightbox() {
   $("#lightbox").classList.add("hidden");
   document.body.style.overflow = "";
-  $(".lightbox-content").innerHTML = "";
+  releaseLightboxMedia();
+}
+
+// Release the lightbox video before clearing it. Dropping a <video> from the
+// DOM does not reliably abort its network fetch; the browser can keep the
+// stream (and its phone connection) alive for a detached element (#94).
+function releaseLightboxMedia() {
+  const content = $(".lightbox-content");
+  const video = content.querySelector("video");
+  if (video) {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+  }
+  content.innerHTML = "";
 }
 
 function renderLightbox(file) {
   const content = $(".lightbox-content");
-  content.innerHTML = "";
+  releaseLightboxMedia();
   const encodedPath = encodeURIComponent(file.path);
 
   if (file.file_type === "video") {
