@@ -31,6 +31,11 @@ class HungAfc:
     async def fopen(self, path):
         return 1
 
+    async def stat(self, path):
+        if "stat" in self.hang_on:
+            await asyncio.sleep(3600)
+        return {"st_size": 100}
+
     async def fread(self, handle, size):
         await asyncio.sleep(3600)
 
@@ -130,3 +135,26 @@ def test_wal_copy_still_included_normally(monkeypatch, tmp_path):
         conn.close()
     assert trashed == {"/DCIM/100APPLE/IMG_0001"}
     assert len(entered) == 1
+
+
+def test_get_ios_file_size_times_out(monkeypatch):
+    """#87: a hung stat in the video path must fail fast, not spin forever."""
+    afc = HungAfc(hang_on=("stat",))
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ctx(afc, [])())
+    monkeypatch.setattr(ios_device, "AFC_READ_TIMEOUT", 0.05)
+    with pytest.raises(asyncio.TimeoutError):
+        asyncio.run(ios_device.get_ios_file_size("afc://udid-1/DCIM/IMG_1.MOV"))
+
+
+def test_stream_ios_file_times_out(monkeypatch):
+    """#87: a hung fread while streaming a video must fail fast and exit the
+    pooled block with the error, which discards the wedged connection."""
+    afc = HungAfc()  # fread always hangs
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ctx(afc, [])())
+    monkeypatch.setattr(ios_device, "AFC_READ_TIMEOUT", 0.05)
+
+    async def collect():
+        return [chunk async for chunk in ios_device.stream_ios_file("afc://udid-1/DCIM/IMG_1.MOV")]
+
+    with pytest.raises(asyncio.TimeoutError):
+        asyncio.run(collect())
