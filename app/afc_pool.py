@@ -1,4 +1,5 @@
 import asyncio
+import time
 from contextlib import suppress
 
 from app import logger
@@ -18,6 +19,10 @@ CONNECTION_CREATE_TIMEOUT = 15
 # parked waiters asleep forever, shrinking the pool until new requests arrive
 # (#94).
 ACQUIRE_RECHECK_INTERVAL = 5
+# Closing a broken connection is best-effort: a wedged phone can hang the
+# close, and the slot must count as freed regardless (#96).
+TEARDOWN_TIMEOUT = 5
+
 
 log = logger.get("afc_pool")
 
@@ -29,6 +34,7 @@ class AfcPool:
         self._created = 0
         self._create_lock = asyncio.Lock()
         self._waiters = 0
+        self._holders: dict[int, tuple[str, float]] = {}
 
     async def _create_connection(self):
         from pymobiledevice3.lockdown import create_using_usbmux
@@ -40,16 +46,23 @@ class AfcPool:
         return afc
 
     def stats(self) -> dict:
+        now = time.monotonic()
         return {
             "created": self._created,
             "idle": self._queue.qsize(),
             "waiters": self._waiters,
+            "holders": [
+                {"label": label, "age_s": round(now - since, 1)}
+                for label, since in self._holders.values()
+            ],
         }
 
-    async def acquire(self):
+    async def acquire(self, label: str = ""):
         self._waiters += 1
         try:
-            return await self._acquire_logged()
+            conn = await self._acquire_logged()
+            self._holders[id(conn)] = (label, time.monotonic())
+            return conn
         finally:
             self._waiters -= 1
 
@@ -91,11 +104,12 @@ class AfcPool:
                 continue  # a discard may have freed create capacity; re-check
 
     async def release(self, afc):
+        self._holders.pop(id(afc), None)
         try:
             self._queue.put_nowait(afc)
         except asyncio.QueueFull:
             with suppress(Exception):
-                await afc.__aexit__(None, None, None)
+                await asyncio.wait_for(afc.__aexit__(None, None, None), TEARDOWN_TIMEOUT)
 
     async def warm(self, count=None):
         n = count or POOL_SIZE
@@ -131,25 +145,35 @@ async def get_pool(udid: str) -> AfcPool:
 
 
 class pooled_afc:
-    def __init__(self, udid: str):
+    def __init__(self, udid: str, label: str = ""):
         self.udid = udid
+        self.label = label
         self.pool = None
         self.afc = None
 
     async def __aenter__(self):
         self.pool = await get_pool(self.udid)
-        self.afc = await self.pool.acquire()
+        self.afc = await self.pool.acquire(self.label)
         return self.afc
 
     async def __aexit__(self, exc_type, *exc):
         if not self.pool or not self.afc:
             return
+        self.pool._holders.pop(id(self.afc), None)
         if exc_type is not None:
-            # Connection may be broken, so discard it and decrement count
-            with suppress(Exception):
-                await self.afc.__aexit__(None, None, None)
+            # The connection may be broken. Count the slot as freed no matter
+            # how the close ends: a wedged phone can hang it forever, and the
+            # close is best-effort (#96).
             async with self.pool._create_lock:
                 self.pool._created -= 1
+            try:
+                await asyncio.wait_for(self.afc.__aexit__(None, None, None), TEARDOWN_TIMEOUT)
+            except Exception:
+                log.warning(
+                    "Discarded connection close did not finish in %ss; slot freed anyway (udid=%s)",
+                    TEARDOWN_TIMEOUT,
+                    self.udid,
+                )
         else:
             await self.pool.release(self.afc)
         self.afc = None

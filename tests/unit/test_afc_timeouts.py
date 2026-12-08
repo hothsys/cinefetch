@@ -60,7 +60,7 @@ def _ctx(afc, entered):
 
 def test_get_ios_file_times_out(monkeypatch):
     afc = HungAfc(hang_on=("read",))
-    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ctx(afc, [])())
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid, _label="": _ctx(afc, [])())
     monkeypatch.setattr(ios_device, "AFC_READ_TIMEOUT", 0.05)
     with pytest.raises(asyncio.TimeoutError):
         asyncio.run(ios_device.get_ios_file("afc://udid-1/DCIM/IMG_1.DNG", max_bytes=1024))
@@ -68,7 +68,7 @@ def test_get_ios_file_times_out(monkeypatch):
 
 def test_get_ios_file_full_read_times_out(monkeypatch):
     afc = HungAfc(files={"/DCIM/IMG_1.DNG": b"x"}, hang_on=("/DCIM/IMG_1.DNG",))
-    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ctx(afc, [])())
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid, _label="": _ctx(afc, [])())
     monkeypatch.setattr(ios_device, "AFC_READ_TIMEOUT", 0.05)
     with pytest.raises(asyncio.TimeoutError):
         asyncio.run(ios_device.get_ios_file("afc://udid-1/DCIM/IMG_1.DNG"))
@@ -100,7 +100,7 @@ def test_wal_copy_hang_retries_without_wal(monkeypatch, tmp_path):
         hang_on=("/PhotoData/Photos.sqlite-wal",),
     )
     entered = []
-    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ctx(afc, entered)())
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid, _label="": _ctx(afc, entered)())
     monkeypatch.setattr(ios_device, "PHOTO_WAL_TIMEOUT", 0.05)
     trashed, _ = asyncio.run(ios_device._query_photo_db("udid-1"))
     # Checkpointed view: the photo is not trashed yet.
@@ -131,7 +131,7 @@ def test_wal_copy_still_included_normally(monkeypatch, tmp_path):
     }
     afc = HungAfc(files=files)
     entered = []
-    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ctx(afc, entered)())
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid, _label="": _ctx(afc, entered)())
     try:
         trashed, _ = asyncio.run(ios_device._query_photo_db("udid-1"))
     finally:
@@ -143,7 +143,7 @@ def test_wal_copy_still_included_normally(monkeypatch, tmp_path):
 def test_get_ios_file_size_times_out(monkeypatch):
     """#87: a hung stat in the video path must fail fast, not spin forever."""
     afc = HungAfc(hang_on=("stat",))
-    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ctx(afc, [])())
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid, _label="": _ctx(afc, [])())
     monkeypatch.setattr(ios_device, "AFC_READ_TIMEOUT", 0.05)
     with pytest.raises(asyncio.TimeoutError):
         asyncio.run(ios_device.get_ios_file_size("afc://udid-1/DCIM/IMG_1.MOV"))
@@ -153,7 +153,7 @@ def test_stream_ios_file_times_out(monkeypatch):
     """#87: a hung fread while streaming a video must fail fast and exit the
     pooled block with the error, which discards the wedged connection."""
     afc = HungAfc(hang_on=("read",))
-    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ctx(afc, [])())
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid, _label="": _ctx(afc, [])())
     monkeypatch.setattr(ios_device, "AFC_READ_TIMEOUT", 0.05)
 
     async def collect():
@@ -170,7 +170,7 @@ def test_hung_fclose_does_not_leak_the_slot(monkeypatch):
     import time
 
     afc = HungAfc(hang_on=("close",))
-    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ctx(afc, [])())
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid, _label="": _ctx(afc, [])())
     monkeypatch.setattr(ios_device, "AFC_CLOSE_TIMEOUT", 0.05)
     start = time.monotonic()
     data = asyncio.run(ios_device.get_ios_file("afc://udid-1/DCIM/IMG_1.JPG", max_bytes=8))
@@ -198,7 +198,9 @@ def test_stream_releases_slot_when_consumer_stops(monkeypatch):
     asks for another chunk."""
     afc = HungAfc()  # stat says 100 bytes; fread answers in 16-byte chunks
     released = []
-    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ReleaseTrackingCtx(afc, released))
+    monkeypatch.setattr(
+        afc_pool, "pooled_afc", lambda _udid, _label="": _ReleaseTrackingCtx(afc, released)
+    )
     monkeypatch.setattr(ios_device, "STREAM_IDLE_TIMEOUT", 0.05)
 
     async def run():

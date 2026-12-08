@@ -61,7 +61,7 @@ async def _scan_folder(udid: str, folder_path: str, trashed: set[str]) -> list[F
     from app.afc_pool import pooled_afc
 
     entries = []
-    async with pooled_afc(udid) as afc:
+    async with pooled_afc(udid, f"scan {folder_path}") as afc:
         try:
             files = await afc.listdir(folder_path + "/")
         except Exception:
@@ -147,7 +147,7 @@ async def _db_signature(udid: str) -> str:
 
     parts = []
     try:
-        async with pooled_afc(udid) as afc:
+        async with pooled_afc(udid, "photo-db signature") as afc:
             for p in ("/PhotoData/Photos.sqlite", "/PhotoData/Photos.sqlite-wal"):
                 try:
                     info = await afc.stat(p)
@@ -222,6 +222,15 @@ STREAM_IDLE_TIMEOUT = 20
 STREAM_BUFFER_CHUNKS = 2
 
 
+async def _phone_read(coro, timeout: float, what: str):
+    """Bound a phone read and make a wedged phone loud in the log (#96)."""
+    try:
+        return await asyncio.wait_for(coro, timeout)
+    except asyncio.TimeoutError:
+        log.warning("Phone read timed out after %ss: %s", timeout, what)
+        raise
+
+
 async def _fclose_best_effort(afc, handle) -> None:
     """Close an AFC file handle, never hanging or raising (#90)."""
     with suppress(Exception):
@@ -242,12 +251,14 @@ async def _download_photo_db(afc, dest_dir: str, with_wal: bool = True) -> str:
     """
     db_path = os.path.join(dest_dir, "Photos.sqlite")
     with open(db_path, "wb") as f:
-        f.write(await asyncio.wait_for(afc.get_file_contents(_PHOTO_DB), PHOTO_DB_TIMEOUT))
+        f.write(
+            await _phone_read(afc.get_file_contents(_PHOTO_DB), PHOTO_DB_TIMEOUT, "photo database")
+        )
     wal = b""
     if with_wal:
         try:
-            wal = await asyncio.wait_for(
-                afc.get_file_contents(_PHOTO_DB + "-wal"), PHOTO_WAL_TIMEOUT
+            wal = await _phone_read(
+                afc.get_file_contents(_PHOTO_DB + "-wal"), PHOTO_WAL_TIMEOUT, "photo database WAL"
             )
         except asyncio.TimeoutError:
             raise
@@ -299,14 +310,14 @@ async def _query_photo_db(udid: str) -> tuple[set[str], dict[str, str]]:
     try:
         with tempfile.TemporaryDirectory() as tmp_dir:
             try:
-                async with pooled_afc(udid) as afc:
+                async with pooled_afc(udid, "photo-db download") as afc:
                     db_path = await _download_photo_db(afc, tmp_dir)
             except asyncio.TimeoutError:
                 # A hung copy wedged its connection (pooled_afc discarded it).
                 # Retry once without the WAL on a fresh connection: the
                 # checkpointed view beats none, and the next scan tries the
                 # WAL again.
-                async with pooled_afc(udid) as afc:
+                async with pooled_afc(udid, "photo-db download") as afc:
                     db_path = await _download_photo_db(afc, tmp_dir, with_wal=False)
             return _read_photo_db(db_path)
     except Exception:
@@ -343,7 +354,7 @@ async def scan_ios_device(udid: str) -> AsyncGenerator[list[FileEntry], None]:
             _trashed_cache[udid], _subtype_cache[udid], _trashed_sig[udid] = disk
     trashed = _trashed_cache.get(udid, set())
 
-    async with pooled_afc(udid) as afc:
+    async with pooled_afc(udid, "scan") as afc:
         try:
             folders = await afc.listdir("/DCIM/")
         except Exception:
@@ -378,7 +389,7 @@ async def get_ios_file(path: str, max_bytes: int | None = None) -> bytes:
     from app.afc_pool import pooled_afc
 
     udid, device_path = parse_afc_path(path)
-    async with pooled_afc(udid) as afc:
+    async with pooled_afc(udid, f"read {path}") as afc:
 
         async def _read():
             if max_bytes:
@@ -391,7 +402,7 @@ async def get_ios_file(path: str, max_bytes: int | None = None) -> bytes:
 
         # Bounded wait: a timeout exits the pooled block with an exception,
         # which discards the wedged connection instead of pooling it.
-        return await asyncio.wait_for(_read(), AFC_READ_TIMEOUT)
+        return await _phone_read(_read(), AFC_READ_TIMEOUT, path)
 
 
 async def _afc_seek(afc, handle: int, offset: int) -> bool:
@@ -416,9 +427,9 @@ async def get_ios_head_tail(path: str, head_bytes: int, tail_bytes: int) -> tupl
     from app.afc_pool import pooled_afc
 
     udid, device_path = parse_afc_path(path)
-    async with pooled_afc(udid) as afc:
-        return await asyncio.wait_for(
-            _read_head_tail(afc, device_path, head_bytes, tail_bytes), AFC_READ_TIMEOUT
+    async with pooled_afc(udid, f"read {path}") as afc:
+        return await _phone_read(
+            _read_head_tail(afc, device_path, head_bytes, tail_bytes), AFC_READ_TIMEOUT, path
         )
 
 
@@ -472,21 +483,24 @@ async def stream_ios_file(
     async def produce() -> None:
         item = done
         try:
-            async with pooled_afc(udid) as afc:
-                info = await asyncio.wait_for(afc.stat(device_path), AFC_READ_TIMEOUT)
+            async with pooled_afc(udid, f"stream {path}") as afc:
+                info = await _phone_read(afc.stat(device_path), AFC_READ_TIMEOUT, f"stream {path}")
                 file_size = info.get("st_size", 0)
                 last = file_size - 1 if end is None else min(end, file_size - 1)
-                handle = await asyncio.wait_for(afc.fopen(device_path), AFC_READ_TIMEOUT)
+                handle = await _phone_read(
+                    afc.fopen(device_path), AFC_READ_TIMEOUT, f"stream {path}"
+                )
                 try:
-                    if start > 0 and not await asyncio.wait_for(
-                        _afc_seek(afc, handle, start), AFC_READ_TIMEOUT
+                    if start > 0 and not await _phone_read(
+                        _afc_seek(afc, handle, start), AFC_READ_TIMEOUT, f"stream {path}"
                     ):
                         # No seek support: read and discard up to the start.
                         skipped = 0
                         while skipped < start:
-                            chunk = await asyncio.wait_for(
+                            chunk = await _phone_read(
                                 afc.fread(handle, min(4 * 1024 * 1024, start - skipped)),
                                 AFC_READ_TIMEOUT,
+                                f"stream {path}",
                             )
                             if not chunk:
                                 return
@@ -494,7 +508,9 @@ async def stream_ios_file(
                     remaining = last - start + 1
                     while remaining > 0:
                         to_read = min(chunk_size, remaining)
-                        chunk = await asyncio.wait_for(afc.fread(handle, to_read), AFC_READ_TIMEOUT)
+                        chunk = await _phone_read(
+                            afc.fread(handle, to_read), AFC_READ_TIMEOUT, f"stream {path}"
+                        )
                         if not chunk:
                             break
                         remaining -= len(chunk)
@@ -539,8 +555,8 @@ async def get_ios_file_size(path: str) -> int:
     from app.afc_pool import pooled_afc
 
     udid, device_path = parse_afc_path(path)
-    async with pooled_afc(udid) as afc:
-        info = await asyncio.wait_for(afc.stat(device_path), AFC_READ_TIMEOUT)
+    async with pooled_afc(udid, f"stat {path}") as afc:
+        info = await _phone_read(afc.stat(device_path), AFC_READ_TIMEOUT, path)
         return info.get("st_size", 0)
 
 
@@ -552,7 +568,7 @@ async def copy_ios_file(path: str, dest: str):
     from app.afc_pool import pooled_afc
 
     udid, device_path = parse_afc_path(path)
-    async with pooled_afc(udid) as afc:
+    async with pooled_afc(udid, f"copy {path}") as afc:
         info = await afc.stat(device_path)
         expected = info.get("st_size", 0)
         handle = await afc.fopen(device_path)

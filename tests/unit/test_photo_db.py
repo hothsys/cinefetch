@@ -117,7 +117,7 @@ def test_query_photo_db_cleans_up_and_uses_wal(live_db, monkeypatch, tmp_path):
         async def __aexit__(self, *exc):
             return False
 
-    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _Ctx())
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid, _label="": _Ctx())
     monkeypatch.setattr(ios_device, "_download_photo_db", spy)
     trashed, _ = asyncio.run(ios_device._query_photo_db("udid-1"))
     assert trashed == {"/DCIM/100APPLE/IMG_0001"}

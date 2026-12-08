@@ -26,7 +26,7 @@ def test_stats_track_created_idle_and_waiters(monkeypatch):
         return pool.stats()
 
     stats = asyncio.run(run())
-    assert stats == {"created": 1, "idle": 1, "waiters": 0}
+    assert stats == {"created": 1, "idle": 1, "waiters": 0, "holders": []}
 
 
 def test_stats_count_a_waiting_acquire(monkeypatch):
@@ -49,7 +49,12 @@ def test_pool_stats_reports_per_device(monkeypatch):
     pool = _dummy_pool(monkeypatch)
     monkeypatch.setitem(afc_pool._pools, "udid-1", pool)
     try:
-        assert afc_pool.pool_stats()["udid-1"] == {"created": 0, "idle": 0, "waiters": 0}
+        assert afc_pool.pool_stats()["udid-1"] == {
+            "created": 0,
+            "idle": 0,
+            "waiters": 0,
+            "holders": [],
+        }
     finally:
         afc_pool._pools.pop("udid-1", None)
 
@@ -66,7 +71,7 @@ def test_hung_connection_create_times_out_and_frees_the_lock(monkeypatch):
     async def run():
         with pytest.raises(asyncio.TimeoutError):
             await pool.acquire()
-        assert pool.stats() == {"created": 0, "idle": 0, "waiters": 0}
+        assert pool.stats() == {"created": 0, "idle": 0, "waiters": 0, "holders": []}
 
         # The create lock was released: a healthy create acquires right away.
         async def fake_create():
@@ -98,5 +103,55 @@ def test_waiter_wakes_to_replace_a_discarded_connection(monkeypatch):
         pool._created -= 1
         await asyncio.wait_for(waiter, 1)
         assert pool.stats()["created"] == afc_pool.POOL_SIZE
+
+    asyncio.run(run())
+
+
+def test_discard_frees_the_slot_even_when_close_hangs(monkeypatch):
+    """#96: a wedged phone can hang the close of a discarded connection. The
+    slot must count as freed regardless, and the close must be bounded."""
+    pool = afc_pool.AfcPool("udid-1")
+    monkeypatch.setattr(afc_pool, "TEARDOWN_TIMEOUT", 0.05)
+    monkeypatch.setitem(afc_pool._pools, "udid-1", pool)
+
+    class HungCloseAfc:
+        async def __aexit__(self, *a):
+            await asyncio.sleep(3600)
+
+    async def fake_create():
+        return HungCloseAfc()
+
+    monkeypatch.setattr(pool, "_create_connection", fake_create)
+
+    async def run():
+        with pytest.raises(RuntimeError):
+            async with afc_pool.pooled_afc("udid-1"):
+                raise RuntimeError("read failed")
+        # The slot was freed despite the hung close, and quickly.
+        assert pool.stats()["created"] == 0
+        assert pool.stats()["holders"] == []
+        # A fresh acquire creates a replacement right away.
+        async with afc_pool.pooled_afc("udid-1"):
+            pass
+        assert pool.stats()["created"] == 1
+
+    try:
+        asyncio.run(run())
+    finally:
+        afc_pool._pools.pop("udid-1", None)
+
+
+def test_stats_report_holder_label_and_age(monkeypatch):
+    """#96: /api/debug/pool names what holds each checked-out slot."""
+    pool = _dummy_pool(monkeypatch)
+
+    async def run():
+        conn = await pool.acquire("stream afc://udid-1/DCIM/IMG_1.MOV")
+        holders = pool.stats()["holders"]
+        assert len(holders) == 1
+        assert holders[0]["label"] == "stream afc://udid-1/DCIM/IMG_1.MOV"
+        assert holders[0]["age_s"] >= 0
+        await pool.release(conn)
+        assert pool.stats()["holders"] == []
 
     asyncio.run(run())
