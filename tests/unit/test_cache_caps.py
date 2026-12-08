@@ -141,3 +141,40 @@ class TestEndToEnd:
 
         # Cache hits return the same bytes.
         assert asyncio.run(t.get_thumbnail(photos[0], 128, 2020)) == grid_entry
+
+
+class TestLegacyLayout:
+    def test_purge_removes_only_old_layout_jpgs(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(t, "_DISK_CACHE_DIR", str(tmp_path))
+        for rel in (
+            "2020/a.jpg",
+            "2020/b.jpg",
+            "unknown/c.jpg",
+            "grid/2020/keep.jpg",
+            "preview/unknown/keep.jpg",
+            "2021/notes.txt",
+            "misc/d.jpg",
+        ):
+            f = tmp_path / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(b"x")
+        assert t.purge_legacy_layout() == 3
+        assert not (tmp_path / "2020").exists()
+        assert not (tmp_path / "unknown").exists()
+        assert (tmp_path / "grid/2020/keep.jpg").exists()
+        assert (tmp_path / "preview/unknown/keep.jpg").exists()
+        assert (tmp_path / "2021/notes.txt").exists()  # non-jpg kept, so folder kept
+        assert (tmp_path / "misc/d.jpg").exists()
+
+    def test_purge_ignores_symlinks_and_missing_dir(self, tmp_path, monkeypatch):
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "x.jpg").write_bytes(b"x")
+        root = tmp_path / "cache"
+        root.mkdir()
+        (root / "2020").symlink_to(outside)
+        monkeypatch.setattr(t, "_DISK_CACHE_DIR", str(root))
+        assert t.purge_legacy_layout() == 0
+        assert (outside / "x.jpg").exists()
+        monkeypatch.setattr(t, "_DISK_CACHE_DIR", str(tmp_path / "nope"))
+        assert t.purge_legacy_layout() == 0

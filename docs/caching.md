@@ -27,6 +27,7 @@ GET /api/thumbnail
 
 - **Layout**: organized into year subfolders mirroring the UI taxonomy: `.cinefetch_cache/thumbnails/<grid|preview>/<year>/<hash>.jpg` (files with no usable capture date go in `unknown/`). The capture year is passed from the frontend (which already has it) as a `?year=` query param, so no extra device round-trips.
 - **Key**: SHA-1 of `path + size` (the filename). DCIM files are immutable, so the path uniquely identifies content; the year only chooses the folder.
+- **Old layout**: files from before the split (`thumbnails/<year>/*.jpg`, `thumbnails/unknown/*.jpg`) are deleted once at startup.
 - **Cap**: 100 MB total, split 75 MB grid and 25 MB preview. Each class is checked every 100 writes of that class; when over its cap, its oldest files are evicted down to 80% of that cap. A full preview cache never evicts grid thumbnails. The memory caps are code constants, not settings.
 - **Atomic writes**: written to a `.tmp` file then renamed, so a crash can't leave a corrupt entry.
 

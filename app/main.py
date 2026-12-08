@@ -3,6 +3,7 @@ import json
 import os
 import time
 import uuid
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
@@ -15,12 +16,21 @@ from app.ios_device import is_afc_path, parse_afc_path, scan_ios_device
 from app.models import ImportRequest
 from app.ranges import RangeNotSatisfiable, parse_range
 from app.scanner import scan_volume
-from app.thumbnails import get_thumbnail
+from app.thumbnails import get_thumbnail, purge_legacy_layout
 from app.volumes import list_volumes, volume_events
 
 log = logger.get("server")
 
-app = FastAPI(title=config.NAME)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    removed = purge_legacy_layout()
+    if removed:
+        log.info("Removed %d thumbnails from the old cache layout", removed)
+    yield
+
+
+app = FastAPI(title=config.NAME, lifespan=lifespan)
 
 
 class AccessLogMiddleware(BaseHTTPMiddleware):
@@ -39,6 +49,7 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
 
 
 app.add_middleware(AccessLogMiddleware)
+
 
 #: Set at import so /api/health can prove which process answered.
 STARTED_AT = time.time()
