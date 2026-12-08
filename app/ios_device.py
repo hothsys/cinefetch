@@ -1,6 +1,7 @@
 import asyncio
 import os
 from collections.abc import AsyncGenerator
+from contextlib import suppress
 
 from app import paths
 from app.models import ALL_EXTENSIONS, FileEntry, VolumeInfo, classify_file_type
@@ -205,6 +206,15 @@ _PHOTO_DB = "/PhotoData/Photos.sqlite"
 AFC_READ_TIMEOUT = 60
 PHOTO_DB_TIMEOUT = 60
 PHOTO_WAL_TIMEOUT = 15
+# Closing a file handle is best-effort cleanup: a wedged phone must not hang
+# it, or the pooled connection leaks even when the read itself timed out (#90).
+AFC_CLOSE_TIMEOUT = 5
+
+
+async def _fclose_best_effort(afc, handle) -> None:
+    """Close an AFC file handle, never hanging or raising (#90)."""
+    with suppress(Exception):
+        await asyncio.wait_for(afc.fclose(handle), AFC_CLOSE_TIMEOUT)
 
 
 async def _download_photo_db(afc, dest_dir: str, with_wal: bool = True) -> str:
@@ -365,7 +375,7 @@ async def get_ios_file(path: str, max_bytes: int | None = None) -> bytes:
                 try:
                     return await afc.fread(handle, max_bytes)
                 finally:
-                    await afc.fclose(handle)
+                    await _fclose_best_effort(afc, handle)
             return await afc.get_file_contents(device_path)
 
         # Bounded wait: a timeout exits the pooled block with an exception,
@@ -429,7 +439,7 @@ async def _read_head_tail(
                     tail += chunk
         return head, tail
     finally:
-        await afc.fclose(handle)
+        await _fclose_best_effort(afc, handle)
 
 
 async def stream_ios_file(
@@ -465,7 +475,7 @@ async def stream_ios_file(
                 remaining -= len(chunk)
                 yield chunk
         finally:
-            await afc.fclose(handle)
+            await _fclose_best_effort(afc, handle)
 
 
 async def get_ios_file_size(path: str) -> int:
@@ -499,6 +509,6 @@ async def copy_ios_file(path: str, dest: str):
                     await out.write(chunk)
                     written += len(chunk)
         finally:
-            await afc.fclose(handle)
+            await _fclose_best_effort(afc, handle)
     if expected and written != expected:
         raise OSError(f"incomplete copy: {written} of {expected} bytes")
