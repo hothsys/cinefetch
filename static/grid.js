@@ -32,7 +32,7 @@ function updateGridHeight() {
   if (!grid) return;
   const filtered = getFilteredFiles();
   vs.totalRows = Math.ceil(filtered.length / vs.cols);
-  grid.style.height = vs.totalRows * vs.rowH + "px";
+  grid.style.height = `${vs.totalRows * vs.rowH}px`;
 }
 
 function renderVisible(force) {
@@ -82,9 +82,9 @@ function renderVisible(force) {
       const file = filtered[idx];
       const cell = createCell(file, idx);
       cell.style.position = "absolute";
-      cell.style.width = vs.cellW + "px";
-      cell.style.left = col * (vs.cellW + vs.gap) + "px";
-      cell.style.top = row * vs.rowH + "px";
+      cell.style.width = `${vs.cellW}px`;
+      cell.style.left = `${col * (vs.cellW + vs.gap)}px`;
+      cell.style.top = `${row * vs.rowH}px`;
       frag.appendChild(cell);
       vs.rendered.set(idx, cell);
       newCells.push(cell);
