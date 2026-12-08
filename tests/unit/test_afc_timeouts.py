@@ -1,0 +1,132 @@
+"""Unit tests for the phone-read timeouts (#83).
+
+A hung read must fail after a bounded time and exit its pooled block with an
+exception, which is what discards the wedged connection. The WAL copy falls
+back to the checkpointed database view when the phone does not answer in time.
+"""
+
+import asyncio
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from app import afc_pool, ios_device
+
+
+class HungAfc:
+    """AFC stub whose reads never answer, as a wedged phone connection does."""
+
+    def __init__(self, files=None, hang_on=()):
+        self.files = files or {}
+        self.hang_on = hang_on
+
+    async def get_file_contents(self, path):
+        if path in self.hang_on:
+            await asyncio.sleep(3600)
+        if path not in self.files:
+            raise FileNotFoundError(path)
+        return self.files[path]
+
+    async def fopen(self, path):
+        return 1
+
+    async def fread(self, handle, size):
+        await asyncio.sleep(3600)
+
+    async def fclose(self, handle):
+        pass
+
+
+def _ctx(afc, entered):
+    class _Ctx:
+        async def __aenter__(self):
+            entered.append(1)
+            return afc
+
+        async def __aexit__(self, *exc):
+            return False
+
+    return _Ctx
+
+
+def test_get_ios_file_times_out(monkeypatch):
+    afc = HungAfc()
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ctx(afc, [])())
+    monkeypatch.setattr(ios_device, "AFC_READ_TIMEOUT", 0.05)
+    with pytest.raises(asyncio.TimeoutError):
+        asyncio.run(ios_device.get_ios_file("afc://udid-1/DCIM/IMG_1.DNG", max_bytes=1024))
+
+
+def test_get_ios_file_full_read_times_out(monkeypatch):
+    afc = HungAfc(files={"/DCIM/IMG_1.DNG": b"x"}, hang_on=("/DCIM/IMG_1.DNG",))
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ctx(afc, [])())
+    monkeypatch.setattr(ios_device, "AFC_READ_TIMEOUT", 0.05)
+    with pytest.raises(asyncio.TimeoutError):
+        asyncio.run(ios_device.get_ios_file("afc://udid-1/DCIM/IMG_1.DNG"))
+
+
+def _phone_db(tmp_path, trashed):
+    """A small Photos.sqlite with one asset, trashed per the flag, checkpointed."""
+    path = tmp_path / "Photos.sqlite"
+    conn = sqlite3.connect(path)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute(
+        "CREATE TABLE ZASSET (ZDIRECTORY TEXT, ZFILENAME TEXT, ZTRASHEDSTATE INTEGER, "
+        "ZKIND INTEGER, ZKINDSUBTYPE INTEGER)"
+    )
+    conn.execute(
+        "INSERT INTO ZASSET VALUES ('DCIM/100APPLE', 'IMG_0001.HEIC', ?, 0, 0)", (trashed,)
+    )
+    conn.commit()
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    conn.close()
+    return path
+
+
+def test_wal_copy_hang_retries_without_wal(monkeypatch, tmp_path):
+    """A WAL copy the phone never answers falls back to the checkpointed DB."""
+    db = _phone_db(tmp_path, trashed=0)
+    afc = HungAfc(
+        files={"/PhotoData/Photos.sqlite": db.read_bytes()},
+        hang_on=("/PhotoData/Photos.sqlite-wal",),
+    )
+    entered = []
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ctx(afc, entered)())
+    monkeypatch.setattr(ios_device, "PHOTO_WAL_TIMEOUT", 0.05)
+    trashed, _ = asyncio.run(ios_device._query_photo_db("udid-1"))
+    # Checkpointed view: the photo is not trashed yet.
+    assert trashed == set()
+    # First attempt hung on the WAL; the retry copied the DB only.
+    assert len(entered) == 2
+
+
+def test_wal_copy_still_included_normally(monkeypatch, tmp_path):
+    """No regression from #76: a healthy WAL copy still rides along, so a
+    just-trashed photo drops out on the first scan."""
+    path = tmp_path / "Photos.sqlite"
+    conn = sqlite3.connect(path)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA wal_autocheckpoint=0")
+    conn.execute(
+        "CREATE TABLE ZASSET (ZDIRECTORY TEXT, ZFILENAME TEXT, ZTRASHEDSTATE INTEGER, "
+        "ZKIND INTEGER, ZKINDSUBTYPE INTEGER)"
+    )
+    conn.execute("INSERT INTO ZASSET VALUES ('DCIM/100APPLE', 'IMG_0001.HEIC', 0, 0, 0)")
+    conn.commit()
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    conn.execute("UPDATE ZASSET SET ZTRASHEDSTATE = 1 WHERE ZFILENAME = 'IMG_0001.HEIC'")
+    conn.commit()
+    files = {
+        "/PhotoData/Photos.sqlite": path.read_bytes(),
+        "/PhotoData/Photos.sqlite-wal": Path(f"{path}-wal").read_bytes(),
+    }
+    afc = HungAfc(files=files)
+    entered = []
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ctx(afc, entered)())
+    try:
+        trashed, _ = asyncio.run(ios_device._query_photo_db("udid-1"))
+    finally:
+        conn.close()
+    assert trashed == {"/DCIM/100APPLE/IMG_0001"}
+    assert len(entered) == 1

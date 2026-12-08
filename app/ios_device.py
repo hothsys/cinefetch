@@ -197,8 +197,17 @@ async def get_subtype_map(udid: str) -> dict[str, str]:
 
 _PHOTO_DB = "/PhotoData/Photos.sqlite"
 
+# Hard caps on phone reads. A hung read used to hold its pooled connection and
+# its thumbnail semaphore slot forever, wedging the thumbnail queue (#83).
+# File reads get a generous cap (a full ProRAW pull is seconds over USB); the
+# WAL copy gets a short one, since it runs right after a scan, often while the
+# phone is still writing it.
+AFC_READ_TIMEOUT = 60
+PHOTO_DB_TIMEOUT = 60
+PHOTO_WAL_TIMEOUT = 15
 
-async def _download_photo_db(afc, dest_dir: str) -> str:
+
+async def _download_photo_db(afc, dest_dir: str, with_wal: bool = True) -> str:
     """Copy Photos.sqlite and, when the phone has one, its write-ahead log into
     dest_dir, and return the DB path.
 
@@ -207,14 +216,22 @@ async def _download_photo_db(afc, dest_dir: str) -> str:
     it sits next to the DB. The -shm index is not copied: SQLite rebuilds it
     from the log, and a copy taken while the phone is writing can be stale.
     A missing or unreadable log is skipped, which gives the checkpointed view.
+    Both copies are time-boxed (#83): a timeout propagates so the pooled
+    connection is discarded, since a cancelled transfer leaves it unusable.
     """
     db_path = os.path.join(dest_dir, "Photos.sqlite")
     with open(db_path, "wb") as f:
-        f.write(await afc.get_file_contents(_PHOTO_DB))
-    try:
-        wal = await afc.get_file_contents(_PHOTO_DB + "-wal")
-    except Exception:
-        wal = b""
+        f.write(await asyncio.wait_for(afc.get_file_contents(_PHOTO_DB), PHOTO_DB_TIMEOUT))
+    wal = b""
+    if with_wal:
+        try:
+            wal = await asyncio.wait_for(
+                afc.get_file_contents(_PHOTO_DB + "-wal"), PHOTO_WAL_TIMEOUT
+            )
+        except asyncio.TimeoutError:
+            raise
+        except Exception:
+            wal = b""
     if wal:
         with open(db_path + "-wal", "wb") as f:
             f.write(wal)
@@ -260,8 +277,16 @@ async def _query_photo_db(udid: str) -> tuple[set[str], dict[str, str]]:
 
     try:
         with tempfile.TemporaryDirectory() as tmp_dir:
-            async with pooled_afc(udid) as afc:
-                db_path = await _download_photo_db(afc, tmp_dir)
+            try:
+                async with pooled_afc(udid) as afc:
+                    db_path = await _download_photo_db(afc, tmp_dir)
+            except asyncio.TimeoutError:
+                # A hung copy wedged its connection (pooled_afc discarded it).
+                # Retry once without the WAL on a fresh connection: the
+                # checkpointed view beats none, and the next scan tries the
+                # WAL again.
+                async with pooled_afc(udid) as afc:
+                    db_path = await _download_photo_db(afc, tmp_dir, with_wal=False)
             return _read_photo_db(db_path)
     except Exception:
         return _trashed_cache.get(udid, set()), _subtype_cache.get(udid, {})
@@ -333,14 +358,19 @@ async def get_ios_file(path: str, max_bytes: int | None = None) -> bytes:
 
     udid, device_path = parse_afc_path(path)
     async with pooled_afc(udid) as afc:
-        if max_bytes:
-            handle = await afc.fopen(device_path)
-            try:
-                data = await afc.fread(handle, max_bytes)
-            finally:
-                await afc.fclose(handle)
-            return data
-        return await afc.get_file_contents(device_path)
+
+        async def _read():
+            if max_bytes:
+                handle = await afc.fopen(device_path)
+                try:
+                    return await afc.fread(handle, max_bytes)
+                finally:
+                    await afc.fclose(handle)
+            return await afc.get_file_contents(device_path)
+
+        # Bounded wait: a timeout exits the pooled block with an exception,
+        # which discards the wedged connection instead of pooling it.
+        return await asyncio.wait_for(_read(), AFC_READ_TIMEOUT)
 
 
 async def _afc_seek(afc, handle: int, offset: int) -> bool:
@@ -366,32 +396,40 @@ async def get_ios_head_tail(path: str, head_bytes: int, tail_bytes: int) -> tupl
 
     udid, device_path = parse_afc_path(path)
     async with pooled_afc(udid) as afc:
-        info = await afc.stat(device_path)
-        size = info.get("st_size", 0)
-        handle = await afc.fopen(device_path)
-        try:
-            head = await afc.fread(handle, head_bytes)
-            tail = b""
-            if size > head_bytes:
-                start = max(size - tail_bytes, len(head))
-                if await _afc_seek(afc, handle, start):
-                    tail = await afc.fread(handle, size - start)
-                else:
-                    # Fallback: read-and-discard to the tail (no seek support)
-                    pos = len(head)
-                    while pos < start:
-                        chunk = await afc.fread(handle, min(4 * 1024 * 1024, start - pos))
-                        if not chunk:
-                            break
-                        pos += len(chunk)
-                    while True:
-                        chunk = await afc.fread(handle, 4 * 1024 * 1024)
-                        if not chunk:
-                            break
-                        tail += chunk
-            return head, tail
-        finally:
-            await afc.fclose(handle)
+        return await asyncio.wait_for(
+            _read_head_tail(afc, device_path, head_bytes, tail_bytes), AFC_READ_TIMEOUT
+        )
+
+
+async def _read_head_tail(
+    afc, device_path: str, head_bytes: int, tail_bytes: int
+) -> tuple[bytes, bytes]:
+    info = await afc.stat(device_path)
+    size = info.get("st_size", 0)
+    handle = await afc.fopen(device_path)
+    try:
+        head = await afc.fread(handle, head_bytes)
+        tail = b""
+        if size > head_bytes:
+            start = max(size - tail_bytes, len(head))
+            if await _afc_seek(afc, handle, start):
+                tail = await afc.fread(handle, size - start)
+            else:
+                # Fallback: read-and-discard to the tail (no seek support)
+                pos = len(head)
+                while pos < start:
+                    chunk = await afc.fread(handle, min(4 * 1024 * 1024, start - pos))
+                    if not chunk:
+                        break
+                    pos += len(chunk)
+                while True:
+                    chunk = await afc.fread(handle, 4 * 1024 * 1024)
+                    if not chunk:
+                        break
+                    tail += chunk
+        return head, tail
+    finally:
+        await afc.fclose(handle)
 
 
 async def stream_ios_file(
