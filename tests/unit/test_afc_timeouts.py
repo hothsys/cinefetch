@@ -60,7 +60,7 @@ def _ctx(afc, entered):
 
 def test_get_ios_file_times_out(monkeypatch):
     afc = HungAfc(hang_on=("read",))
-    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ctx(afc, [])())
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid, _label="": _ctx(afc, [])())
     monkeypatch.setattr(ios_device, "AFC_READ_TIMEOUT", 0.05)
     with pytest.raises(asyncio.TimeoutError):
         asyncio.run(ios_device.get_ios_file("afc://udid-1/DCIM/IMG_1.DNG", max_bytes=1024))
@@ -68,7 +68,7 @@ def test_get_ios_file_times_out(monkeypatch):
 
 def test_get_ios_file_full_read_times_out(monkeypatch):
     afc = HungAfc(files={"/DCIM/IMG_1.DNG": b"x"}, hang_on=("/DCIM/IMG_1.DNG",))
-    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ctx(afc, [])())
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid, _label="": _ctx(afc, [])())
     monkeypatch.setattr(ios_device, "AFC_READ_TIMEOUT", 0.05)
     with pytest.raises(asyncio.TimeoutError):
         asyncio.run(ios_device.get_ios_file("afc://udid-1/DCIM/IMG_1.DNG"))
@@ -100,7 +100,7 @@ def test_wal_copy_hang_retries_without_wal(monkeypatch, tmp_path):
         hang_on=("/PhotoData/Photos.sqlite-wal",),
     )
     entered = []
-    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ctx(afc, entered)())
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid, _label="": _ctx(afc, entered)())
     monkeypatch.setattr(ios_device, "PHOTO_WAL_TIMEOUT", 0.05)
     trashed, _ = asyncio.run(ios_device._query_photo_db("udid-1"))
     # Checkpointed view: the photo is not trashed yet.
@@ -131,7 +131,7 @@ def test_wal_copy_still_included_normally(monkeypatch, tmp_path):
     }
     afc = HungAfc(files=files)
     entered = []
-    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ctx(afc, entered)())
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid, _label="": _ctx(afc, entered)())
     try:
         trashed, _ = asyncio.run(ios_device._query_photo_db("udid-1"))
     finally:
@@ -143,7 +143,7 @@ def test_wal_copy_still_included_normally(monkeypatch, tmp_path):
 def test_get_ios_file_size_times_out(monkeypatch):
     """#87: a hung stat in the video path must fail fast, not spin forever."""
     afc = HungAfc(hang_on=("stat",))
-    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ctx(afc, [])())
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid, _label="": _ctx(afc, [])())
     monkeypatch.setattr(ios_device, "AFC_READ_TIMEOUT", 0.05)
     with pytest.raises(asyncio.TimeoutError):
         asyncio.run(ios_device.get_ios_file_size("afc://udid-1/DCIM/IMG_1.MOV"))
@@ -153,7 +153,7 @@ def test_stream_ios_file_times_out(monkeypatch):
     """#87: a hung fread while streaming a video must fail fast and exit the
     pooled block with the error, which discards the wedged connection."""
     afc = HungAfc(hang_on=("read",))
-    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ctx(afc, [])())
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid, _label="": _ctx(afc, [])())
     monkeypatch.setattr(ios_device, "AFC_READ_TIMEOUT", 0.05)
 
     async def collect():
@@ -170,7 +170,7 @@ def test_hung_fclose_does_not_leak_the_slot(monkeypatch):
     import time
 
     afc = HungAfc(hang_on=("close",))
-    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ctx(afc, [])())
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid, _label="": _ctx(afc, [])())
     monkeypatch.setattr(ios_device, "AFC_CLOSE_TIMEOUT", 0.05)
     start = time.monotonic()
     data = asyncio.run(ios_device.get_ios_file("afc://udid-1/DCIM/IMG_1.JPG", max_bytes=8))
@@ -198,7 +198,9 @@ def test_stream_releases_slot_when_consumer_stops(monkeypatch):
     asks for another chunk."""
     afc = HungAfc()  # stat says 100 bytes; fread answers in 16-byte chunks
     released = []
-    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ReleaseTrackingCtx(afc, released))
+    monkeypatch.setattr(
+        afc_pool, "pooled_afc", lambda _udid, _label="": _ReleaseTrackingCtx(afc, released)
+    )
     monkeypatch.setattr(ios_device, "STREAM_IDLE_TIMEOUT", 0.05)
 
     async def run():
@@ -234,16 +236,72 @@ def test_abandoned_streams_free_the_pool_for_the_next_view(monkeypatch):
             gen = ios_device.stream_ios_file("afc://udid-1/DCIM/IMG_1.MOV")
             await gen.__anext__()
             gens.append(gen)
-        assert pool.stats()["idle"] == 0
+        # The video stream cap keeps the extra streams out of the pool: only
+        # VIDEO_STREAM_LIMIT connections are ever created for 8 streams, and
+        # the extra streams reuse them once the idle timeout frees them.
+        assert pool.stats()["created"] == ios_device.VIDEO_STREAM_LIMIT
 
-        for _ in range(100):
-            if pool.stats()["idle"] == afc_pool.POOL_SIZE:
+        for _ in range(200):
+            if pool.stats()["idle"] == ios_device.VIDEO_STREAM_LIMIT:
                 break
             await asyncio.sleep(0.05)
-        assert pool.stats()["idle"] == afc_pool.POOL_SIZE
+        assert pool.stats()["idle"] == ios_device.VIDEO_STREAM_LIMIT
 
         # The next view (a year switch pulls file stats and thumbnails) works.
         assert await ios_device.get_ios_file_size("afc://udid-1/DCIM/IMG_1.MOV") == 100
+        for gen in gens:
+            await gen.aclose()
+
+    try:
+        asyncio.run(run())
+    finally:
+        afc_pool._pools.pop("udid-1", None)
+
+
+def test_video_stream_cap_leaves_pool_slots_for_other_reads(monkeypatch):
+    """#96: scrubbing a video can open many range streams. Past the cap, the
+    extra streams wait on the video semaphore, not on the pool, so thumbnails
+    and other short reads always have slots available."""
+    monkeypatch.setattr(ios_device, "STREAM_IDLE_TIMEOUT", 30)
+    monkeypatch.setattr(
+        ios_device, "_video_stream_slots", asyncio.Semaphore(ios_device.VIDEO_STREAM_LIMIT)
+    )
+    pool = afc_pool.AfcPool("udid-1")
+
+    async def fake_create(self):
+        return HungAfc()
+
+    monkeypatch.setattr(afc_pool.AfcPool, "_create_connection", fake_create)
+    monkeypatch.setitem(afc_pool._pools, "udid-1", pool)
+
+    async def run():
+        gens = [
+            ios_device.stream_ios_file("afc://udid-1/DCIM/IMG_1.MOV")
+            for _ in range(ios_device.VIDEO_STREAM_LIMIT + 2)
+        ]
+        # The first streams park on the full chunk buffer, each holding its
+        # pool connection and its video slot.
+        for gen in gens[: ios_device.VIDEO_STREAM_LIMIT]:
+            await gen.__anext__()
+        # Streams past the cap wait on the video semaphore, so their first
+        # chunk never arrives while the capped streams hold their slots.
+        extra = [
+            asyncio.create_task(gen.__anext__()) for gen in gens[ios_device.VIDEO_STREAM_LIMIT :]
+        ]
+        await asyncio.sleep(0.1)
+        assert not any(task.done() for task in extra)
+        # Only the capped number of streams hold pool slots; the rest wait
+        # outside the pool, so no pool waiter is queued behind them.
+        assert pool.stats()["created"] == ios_device.VIDEO_STREAM_LIMIT
+        assert pool.stats()["waiters"] == 0
+        # A thumbnail-style read still gets a slot right away.
+        assert (
+            await asyncio.wait_for(ios_device.get_ios_file_size("afc://udid-1/DCIM/IMG_1.MOV"), 1)
+            == 100
+        )
+        for task in extra:
+            task.cancel()
+        await asyncio.gather(*extra, return_exceptions=True)
         for gen in gens:
             await gen.aclose()
 

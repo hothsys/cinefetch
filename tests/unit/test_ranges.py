@@ -68,7 +68,7 @@ class FakeAfc:
 
 def _stream(monkeypatch, afc, *args):
     @contextlib.asynccontextmanager
-    async def fake_pool(_udid):
+    async def fake_pool(_udid, _label=""):
         yield afc
 
     async def fake_seek(a, _handle, offset):
