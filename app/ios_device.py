@@ -195,19 +195,38 @@ async def get_subtype_map(udid: str) -> dict[str, str]:
     return _subtype_cache.get(udid, {})
 
 
-async def _query_photo_db(udid: str) -> tuple[set[str], dict[str, str]]:
-    import sqlite3
-    import tempfile
+_PHOTO_DB = "/PhotoData/Photos.sqlite"
 
-    from app.afc_pool import pooled_afc
 
+async def _download_photo_db(afc, dest_dir: str) -> str:
+    """Copy Photos.sqlite and, when the phone has one, its write-ahead log into
+    dest_dir, and return the DB path.
+
+    iOS keeps the DB in WAL mode, so a photo trashed moments ago lives only in
+    the -wal file until the next checkpoint. SQLite replays the log on open when
+    it sits next to the DB. The -shm index is not copied: SQLite rebuilds it
+    from the log, and a copy taken while the phone is writing can be stale.
+    A missing or unreadable log is skipped, which gives the checkpointed view.
+    """
+    db_path = os.path.join(dest_dir, "Photos.sqlite")
+    with open(db_path, "wb") as f:
+        f.write(await afc.get_file_contents(_PHOTO_DB))
     try:
-        async with pooled_afc(udid) as afc:
-            db = await afc.get_file_contents("/PhotoData/Photos.sqlite")
-        with tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False) as tmp:
-            tmp.write(db)
-            tmp_path = tmp.name
-        conn = sqlite3.connect(tmp_path)
+        wal = await afc.get_file_contents(_PHOTO_DB + "-wal")
+    except Exception:
+        wal = b""
+    if wal:
+        with open(db_path + "-wal", "wb") as f:
+            f.write(wal)
+    return db_path
+
+
+def _read_photo_db(db_path: str) -> tuple[set[str], dict[str, str]]:
+    """Trashed paths and media subtypes from a local copy of Photos.sqlite."""
+    import sqlite3
+
+    conn = sqlite3.connect(db_path)
+    try:
         trashed_rows = conn.execute(
             "SELECT ZDIRECTORY, ZFILENAME FROM ZASSET WHERE ZTRASHEDSTATE != 0"
         ).fetchall()
@@ -220,18 +239,30 @@ async def _query_photo_db(udid: str) -> tuple[set[str], dict[str, str]]:
             "WHERE (ZKIND = 0 AND ZKINDSUBTYPE = 2) "
             "OR (ZKIND = 1 AND ZKINDSUBTYPE IN (101, 102))"
         ).fetchall()
+    finally:
         conn.close()
-        os.unlink(tmp_path)
-        # Key by directory + basename (drop extension) so a Live Photo's still
-        # and paired .MOV both resolve to the same entry.
-        trashed = {f"/{d}/{os.path.splitext(f)[0]}" for d, f in trashed_rows if d and f}
-        labels = {2: "live", 101: "slowmo", 102: "timelapse"}
-        subtypes = {
-            f"/{d}/{os.path.splitext(f)[0]}": labels[subtype]
-            for d, f, subtype in subtype_rows
-            if d and f
-        }
-        return trashed, subtypes
+    # Key by directory + basename (drop extension) so a Live Photo's still
+    # and paired .MOV both resolve to the same entry.
+    trashed = {f"/{d}/{os.path.splitext(f)[0]}" for d, f in trashed_rows if d and f}
+    labels = {2: "live", 101: "slowmo", 102: "timelapse"}
+    subtypes = {
+        f"/{d}/{os.path.splitext(f)[0]}": labels[subtype]
+        for d, f, subtype in subtype_rows
+        if d and f
+    }
+    return trashed, subtypes
+
+
+async def _query_photo_db(udid: str) -> tuple[set[str], dict[str, str]]:
+    import tempfile
+
+    from app.afc_pool import pooled_afc
+
+    try:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            async with pooled_afc(udid) as afc:
+                db_path = await _download_photo_db(afc, tmp_dir)
+            return _read_photo_db(db_path)
     except Exception:
         return _trashed_cache.get(udid, set()), _subtype_cache.get(udid, {})
 
