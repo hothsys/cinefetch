@@ -37,10 +37,13 @@ class HungAfc:
         return {"st_size": 100}
 
     async def fread(self, handle, size):
-        await asyncio.sleep(3600)
+        if "read" in self.hang_on:
+            await asyncio.sleep(3600)
+        return b"x" * min(size, 16)
 
     async def fclose(self, handle):
-        pass
+        if "close" in self.hang_on:
+            await asyncio.sleep(2)
 
 
 def _ctx(afc, entered):
@@ -56,7 +59,7 @@ def _ctx(afc, entered):
 
 
 def test_get_ios_file_times_out(monkeypatch):
-    afc = HungAfc()
+    afc = HungAfc(hang_on=("read",))
     monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ctx(afc, [])())
     monkeypatch.setattr(ios_device, "AFC_READ_TIMEOUT", 0.05)
     with pytest.raises(asyncio.TimeoutError):
@@ -149,7 +152,7 @@ def test_get_ios_file_size_times_out(monkeypatch):
 def test_stream_ios_file_times_out(monkeypatch):
     """#87: a hung fread while streaming a video must fail fast and exit the
     pooled block with the error, which discards the wedged connection."""
-    afc = HungAfc()  # fread always hangs
+    afc = HungAfc(hang_on=("read",))
     monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ctx(afc, [])())
     monkeypatch.setattr(ios_device, "AFC_READ_TIMEOUT", 0.05)
 
@@ -158,3 +161,18 @@ def test_stream_ios_file_times_out(monkeypatch):
 
     with pytest.raises(asyncio.TimeoutError):
         asyncio.run(collect())
+
+
+def test_hung_fclose_does_not_leak_the_slot(monkeypatch):
+    """#90: a read that already has its data must still finish when the phone
+    never answers fclose, and a timed-out read must reach the pooled exit
+    (which discards the connection) instead of hanging in the finally."""
+    import time
+
+    afc = HungAfc(hang_on=("close",))
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ctx(afc, [])())
+    monkeypatch.setattr(ios_device, "AFC_CLOSE_TIMEOUT", 0.05)
+    start = time.monotonic()
+    data = asyncio.run(ios_device.get_ios_file("afc://udid-1/DCIM/IMG_1.JPG", max_bytes=8))
+    assert data == b"x" * 8
+    assert time.monotonic() - start < 1.5
