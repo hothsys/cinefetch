@@ -440,23 +440,26 @@ async def stream_ios_file(
 
     udid, device_path = parse_afc_path(path)
     async with pooled_afc(udid) as afc:
-        info = await afc.stat(device_path)
+        info = await asyncio.wait_for(afc.stat(device_path), AFC_READ_TIMEOUT)
         file_size = info.get("st_size", 0)
         last = file_size - 1 if end is None else min(end, file_size - 1)
-        handle = await afc.fopen(device_path)
+        handle = await asyncio.wait_for(afc.fopen(device_path), AFC_READ_TIMEOUT)
         try:
             if start > 0 and not await _afc_seek(afc, handle, start):
                 # No seek support: read and discard up to the start.
                 skipped = 0
                 while skipped < start:
-                    chunk = await afc.fread(handle, min(4 * 1024 * 1024, start - skipped))
+                    chunk = await asyncio.wait_for(
+                        afc.fread(handle, min(4 * 1024 * 1024, start - skipped)),
+                        AFC_READ_TIMEOUT,
+                    )
                     if not chunk:
                         return
                     skipped += len(chunk)
             remaining = last - start + 1
             while remaining > 0:
                 to_read = min(chunk_size, remaining)
-                chunk = await afc.fread(handle, to_read)
+                chunk = await asyncio.wait_for(afc.fread(handle, to_read), AFC_READ_TIMEOUT)
                 if not chunk:
                     break
                 remaining -= len(chunk)
@@ -470,7 +473,7 @@ async def get_ios_file_size(path: str) -> int:
 
     udid, device_path = parse_afc_path(path)
     async with pooled_afc(udid) as afc:
-        info = await afc.stat(device_path)
+        info = await asyncio.wait_for(afc.stat(device_path), AFC_READ_TIMEOUT)
         return info.get("st_size", 0)
 
 
