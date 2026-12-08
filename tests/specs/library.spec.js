@@ -100,3 +100,12 @@ test("select all and import copies the files", async ({ page }) => {
     "IMG_2602.jpg",
   ]);
 });
+
+test("debug pool endpoint answers", async ({ request }) => {
+  const res = await request.get("/api/debug/pool");
+  expect(res.ok()).toBeTruthy();
+  const body = await res.json();
+  expect(body).toHaveProperty("pools");
+  expect(body).toHaveProperty("semaphores");
+  expect(body).toHaveProperty("tasks");
+});

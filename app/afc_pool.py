@@ -1,10 +1,20 @@
 import asyncio
 from contextlib import suppress
 
+from app import logger
+
 _pools: dict[str, "AfcPool"] = {}
 _lock = asyncio.Lock()
 
 POOL_SIZE = 8
+# Log when an acquire waits this long: a wedge queues acquirers silently (#92).
+SLOW_ACQUIRE_LOG_AFTER = 3
+# Bound the usbmux/lockdown handshake: it has no timeout of its own, and it
+# runs under the create lock, so a hung phone would otherwise deadlock every
+# future acquire (#92).
+CONNECTION_CREATE_TIMEOUT = 15
+
+log = logger.get("afc_pool")
 
 
 class AfcPool:
@@ -13,6 +23,7 @@ class AfcPool:
         self._queue: asyncio.Queue = asyncio.Queue(maxsize=POOL_SIZE)
         self._created = 0
         self._create_lock = asyncio.Lock()
+        self._waiters = 0
 
     async def _create_connection(self):
         from pymobiledevice3.lockdown import create_using_usbmux
@@ -23,12 +34,47 @@ class AfcPool:
         await afc.__aenter__()
         return afc
 
+    def stats(self) -> dict:
+        return {
+            "created": self._created,
+            "idle": self._queue.qsize(),
+            "waiters": self._waiters,
+        }
+
     async def acquire(self):
+        self._waiters += 1
+        try:
+            return await self._acquire_logged()
+        finally:
+            self._waiters -= 1
+
+    async def _acquire_logged(self):
+        task = asyncio.create_task(self._acquire_once())
+        try:
+            done, _ = await asyncio.wait({task}, timeout=SLOW_ACQUIRE_LOG_AFTER)
+            if not done:
+                log.warning(
+                    "AFC pool acquire waiting >%ss (udid=%s created=%d idle=%d waiters=%d)",
+                    SLOW_ACQUIRE_LOG_AFTER,
+                    self.udid,
+                    self._created,
+                    self._queue.qsize(),
+                    self._waiters,
+                )
+            return await task
+        except BaseException:
+            if not task.done():
+                task.cancel()
+            raise
+
+    async def _acquire_once(self):
         async with self._create_lock:
             if self._created < POOL_SIZE:
                 self._created += 1
                 try:
-                    return await self._create_connection()
+                    return await asyncio.wait_for(
+                        self._create_connection(), CONNECTION_CREATE_TIMEOUT
+                    )
                 except Exception:
                     self._created -= 1
                     raise
@@ -61,6 +107,11 @@ class AfcPool:
         except Exception:
             async with self._create_lock:
                 self._created -= 1
+
+
+def pool_stats() -> dict:
+    """Per-device pool snapshot for /api/debug/pool (#92)."""
+    return {udid: pool.stats() for udid, pool in _pools.items()}
 
 
 async def get_pool(udid: str) -> AfcPool:
