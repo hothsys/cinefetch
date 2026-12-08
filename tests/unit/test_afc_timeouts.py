@@ -176,3 +176,78 @@ def test_hung_fclose_does_not_leak_the_slot(monkeypatch):
     data = asyncio.run(ios_device.get_ios_file("afc://udid-1/DCIM/IMG_1.JPG", max_bytes=8))
     assert data == b"x" * 8
     assert time.monotonic() - start < 1.5
+
+
+class _ReleaseTrackingCtx:
+    def __init__(self, afc, released):
+        self.afc = afc
+        self.released = released
+
+    async def __aenter__(self):
+        return self.afc
+
+    async def __aexit__(self, *exc):
+        self.released.append(1)
+        return False
+
+
+def test_stream_releases_slot_when_consumer_stops(monkeypatch):
+    """#94: a paused or abandoned video holds its pooled connection while
+    parked between chunks, where no read timeout applies. The producer must
+    release the slot after STREAM_IDLE_TIMEOUT even though the consumer never
+    asks for another chunk."""
+    afc = HungAfc()  # stat says 100 bytes; fread answers in 16-byte chunks
+    released = []
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid: _ReleaseTrackingCtx(afc, released))
+    monkeypatch.setattr(ios_device, "STREAM_IDLE_TIMEOUT", 0.05)
+
+    async def run():
+        gen = ios_device.stream_ios_file("afc://udid-1/DCIM/IMG_1.MOV")
+        assert await gen.__anext__()
+        # The consumer goes away and never resumes the generator.
+        for _ in range(100):
+            if released:
+                break
+            await asyncio.sleep(0.05)
+        assert released, "idle stream never released its phone connection"
+        await gen.aclose()
+
+    asyncio.run(run())
+
+
+def test_abandoned_streams_free_the_pool_for_the_next_view(monkeypatch):
+    """#94 regression: fill the pool with abandoned video streams (closing the
+    lightbox or switching years does exactly this), then the next phone
+    operation must get a connection once the idle timeout fires."""
+    monkeypatch.setattr(ios_device, "STREAM_IDLE_TIMEOUT", 0.05)
+    pool = afc_pool.AfcPool("udid-1")
+
+    async def fake_create(self):
+        return HungAfc()
+
+    monkeypatch.setattr(afc_pool.AfcPool, "_create_connection", fake_create)
+    monkeypatch.setitem(afc_pool._pools, "udid-1", pool)
+
+    async def run():
+        gens = []
+        for _ in range(afc_pool.POOL_SIZE):
+            gen = ios_device.stream_ios_file("afc://udid-1/DCIM/IMG_1.MOV")
+            await gen.__anext__()
+            gens.append(gen)
+        assert pool.stats()["idle"] == 0
+
+        for _ in range(100):
+            if pool.stats()["idle"] == afc_pool.POOL_SIZE:
+                break
+            await asyncio.sleep(0.05)
+        assert pool.stats()["idle"] == afc_pool.POOL_SIZE
+
+        # The next view (a year switch pulls file stats and thumbnails) works.
+        assert await ios_device.get_ios_file_size("afc://udid-1/DCIM/IMG_1.MOV") == 100
+        for gen in gens:
+            await gen.aclose()
+
+    try:
+        asyncio.run(run())
+    finally:
+        afc_pool._pools.pop("udid-1", None)

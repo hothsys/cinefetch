@@ -77,3 +77,26 @@ def test_hung_connection_create_times_out_and_frees_the_lock(monkeypatch):
         assert pool.stats()["created"] == 1
 
     asyncio.run(run())
+
+
+def test_waiter_wakes_to_replace_a_discarded_connection(monkeypatch):
+    """#94: when a broken connection is discarded, create capacity frees up but
+    nothing goes back on the idle queue. A waiter parked on the queue must
+    re-check and create a replacement instead of sleeping forever."""
+    pool = _dummy_pool(monkeypatch)
+    monkeypatch.setattr(afc_pool, "ACQUIRE_RECHECK_INTERVAL", 0.05)
+
+    async def run():
+        for _ in range(afc_pool.POOL_SIZE):
+            await pool.acquire()
+        waiter = asyncio.create_task(pool.acquire())
+        await asyncio.sleep(0.1)
+        assert pool.stats()["waiters"] == 1
+
+        # A discard: the connection is gone and the count drops, but nothing
+        # is put back on the idle queue.
+        pool._created -= 1
+        await asyncio.wait_for(waiter, 1)
+        assert pool.stats()["created"] == afc_pool.POOL_SIZE
+
+    asyncio.run(run())
