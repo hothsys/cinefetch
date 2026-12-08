@@ -2,6 +2,8 @@
 
 import asyncio
 
+import pytest
+
 from app import afc_pool
 
 
@@ -50,3 +52,28 @@ def test_pool_stats_reports_per_device(monkeypatch):
         assert afc_pool.pool_stats()["udid-1"] == {"created": 0, "idle": 0, "waiters": 0}
     finally:
         afc_pool._pools.pop("udid-1", None)
+
+
+def test_hung_connection_create_times_out_and_frees_the_lock(monkeypatch):
+    pool = afc_pool.AfcPool("udid-1")
+    monkeypatch.setattr(afc_pool, "CONNECTION_CREATE_TIMEOUT", 0.05)
+
+    async def hanging_create():
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(pool, "_create_connection", hanging_create)
+
+    async def run():
+        with pytest.raises(asyncio.TimeoutError):
+            await pool.acquire()
+        assert pool.stats() == {"created": 0, "idle": 0, "waiters": 0}
+
+        # The create lock was released: a healthy create acquires right away.
+        async def fake_create():
+            return object()
+
+        monkeypatch.setattr(pool, "_create_connection", fake_create)
+        await pool.acquire()
+        assert pool.stats()["created"] == 1
+
+    asyncio.run(run())

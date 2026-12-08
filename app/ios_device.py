@@ -33,14 +33,14 @@ async def list_ios_devices() -> list[VolumeInfo]:
     try:
         from pymobiledevice3.usbmux import list_devices
 
-        devices = await list_devices()
+        devices = await asyncio.wait_for(list_devices(), 10)
     except Exception:
         return []
 
     volumes = []
     for d in devices:
         try:
-            lockdown = await _get_lockdown(d.serial)
+            lockdown = await asyncio.wait_for(_get_lockdown(d.serial), 10)
             name = lockdown.display_name or d.serial
             volumes.append(
                 VolumeInfo(

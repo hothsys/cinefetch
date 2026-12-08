@@ -9,6 +9,10 @@ _lock = asyncio.Lock()
 POOL_SIZE = 8
 # Log when an acquire waits this long: a wedge queues acquirers silently (#92).
 SLOW_ACQUIRE_LOG_AFTER = 3
+# Bound the usbmux/lockdown handshake: it has no timeout of its own, and it
+# runs under the create lock, so a hung phone would otherwise deadlock every
+# future acquire (#92).
+CONNECTION_CREATE_TIMEOUT = 15
 
 log = logger.get("afc_pool")
 
@@ -68,7 +72,9 @@ class AfcPool:
             if self._created < POOL_SIZE:
                 self._created += 1
                 try:
-                    return await self._create_connection()
+                    return await asyncio.wait_for(
+                        self._create_connection(), CONNECTION_CREATE_TIMEOUT
+                    )
                 except Exception:
                     self._created -= 1
                     raise
