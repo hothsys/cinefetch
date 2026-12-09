@@ -309,3 +309,44 @@ def test_video_stream_cap_leaves_pool_slots_for_other_reads(monkeypatch):
         asyncio.run(run())
     finally:
         afc_pool._pools.pop("udid-1", None)
+
+
+class TestStreamThrottle:
+    """Playback wins the cable: open streams are counted so grid thumbnail
+    generation can wait them out (#111)."""
+
+    def test_returns_at_once_when_idle(self):
+        asyncio.run(ios_device.wait_for_idle_streams())
+
+    def test_waits_until_the_last_stream_closes(self):
+        async def run():
+            ios_device._stream_opened()
+            ios_device._stream_opened()
+            try:
+                waiter = asyncio.create_task(ios_device.wait_for_idle_streams())
+                await asyncio.sleep(0)
+                assert not waiter.done()
+                ios_device._stream_closed()
+                await asyncio.sleep(0)
+                assert not waiter.done()
+                ios_device._stream_closed()
+                await asyncio.wait_for(waiter, 1)
+            finally:
+                while ios_device._active_streams:
+                    ios_device._stream_closed()
+
+        asyncio.run(run())
+
+    def test_stream_marks_active_until_consumed(self, monkeypatch):
+        afc = HungAfc(files={"/DCIM/IMG_1.MOV": b"x"})
+        monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid, _label="": _ctx(afc, [])())
+
+        async def run():
+            seen_active = []
+            async for _ in ios_device.stream_ios_file("afc://udid-1/DCIM/IMG_1.MOV"):
+                seen_active.append(ios_device._active_streams)
+            return seen_active
+
+        seen = asyncio.run(run())
+        assert seen and all(v == 1 for v in seen)
+        assert ios_device._active_streams == 0

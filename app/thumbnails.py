@@ -686,6 +686,14 @@ async def _get_thumbnail_afc(file_path: str, max_size: int, year: int | None = N
     if hit is not None:
         return hit
 
+    if max_size <= _GRID_SIZE:
+        # Playback wins the cable: a grid thumbnail that needs a phone read
+        # waits for open /api/file streams to drain (#111). Cache hits above
+        # and lightbox previews (larger sizes) are unaffected.
+        from app.ios_device import wait_for_idle_streams
+
+        await wait_for_idle_streams()
+
     ext = os.path.splitext(file_path)[1].lower()
 
     if ext in VIDEO_EXTENSIONS:
