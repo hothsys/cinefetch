@@ -44,7 +44,7 @@ jobs:
         run: node capture.js --write "$RUNNER_TEMP/screenshots"
         working-directory: tests
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: screenshots
           path: ${{ runner.temp }}/screenshots
