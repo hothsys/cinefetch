@@ -187,18 +187,12 @@ async def api_metadata(path: str = Query(...), subtype: str = Query("")):
 
 @app.post("/api/reveal")
 async def api_reveal(path: str = Query(...)):
-    """Reveal a local file or folder in Finder. Not available for iOS (AFC)
-    files; they live inside the device and have no Finder representation."""
+    """Open a local folder in Finder (the import panel's output folder)."""
     import subprocess
 
-    if is_afc_path(path):
-        return Response(status_code=400, content="Cannot reveal a device file in Finder")
-    if os.path.isdir(path):
-        await asyncio.to_thread(subprocess.run, ["open", path])
-        return {"status": "ok"}
-    if not os.path.isfile(path):
-        return Response(status_code=404, content="File not found")
-    await asyncio.to_thread(subprocess.run, ["open", "-R", path])
+    if not os.path.isdir(path):
+        return Response(status_code=404, content="Folder not found")
+    await asyncio.to_thread(subprocess.run, ["open", path])
     return {"status": "ok"}
 
 
