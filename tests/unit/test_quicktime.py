@@ -17,6 +17,23 @@ class TestStreamUrl:
         assert url.endswith("path=afc%3A%2F%2F%2FDCIM%2F100APPLE%2FIMG%201%262.MOV")
 
 
+class TestIsAvailable:
+    def test_available_on_macos_with_the_app(self, monkeypatch):
+        monkeypatch.setattr(quicktime.sys, "platform", "darwin")
+        monkeypatch.setattr(quicktime.os.path, "isdir", lambda p: True)
+        assert quicktime.is_available() is True
+
+    def test_unavailable_off_macos(self, monkeypatch):
+        monkeypatch.setattr(quicktime.sys, "platform", "linux")
+        monkeypatch.setattr(quicktime.os.path, "isdir", lambda p: True)
+        assert quicktime.is_available() is False
+
+    def test_unavailable_when_the_app_is_missing(self, monkeypatch):
+        monkeypatch.setattr(quicktime.sys, "platform", "darwin")
+        monkeypatch.setattr(quicktime.os.path, "isdir", lambda p: False)
+        assert quicktime.is_available() is False
+
+
 class TestOpenStream:
     def test_passes_the_url_as_a_script_argument(self, monkeypatch):
         seen = {}

@@ -1,9 +1,19 @@
 """Hand a video to QuickTime Player as a stream from this server."""
 
+import os
 import subprocess
+import sys
 from urllib.parse import quote
 
 from app import config
+
+_QUICKTIME_APP = "/Applications/QuickTime Player.app"
+
+
+def is_available() -> bool:
+    """True when QuickTime Player can be opened here: macOS with the app installed."""
+    return sys.platform == "darwin" and os.path.isdir(_QUICKTIME_APP)
+
 
 # QuickTime Player's "Open Location": the URL arrives as the first script argument,
 # so it is never part of the AppleScript source.

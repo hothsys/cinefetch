@@ -14,7 +14,7 @@ from app import config, logger
 from app.importer import run_import_job
 from app.ios_device import is_afc_path, parse_afc_path, scan_ios_device
 from app.models import ImportRequest
-from app.quicktime import open_stream
+from app.quicktime import is_available, open_stream
 from app.ranges import RangeNotSatisfiable, parse_range
 from app.scanner import scan_volume
 from app.thumbnails import get_thumbnail, purge_legacy_layout
@@ -250,6 +250,12 @@ async def api_stream_quicktime(path: str = Query(...)):
         log.warning("QuickTime stream failed: %s", e)
         return Response(status_code=502, content="Could not open QuickTime Player")
     return {"status": "ok"}
+
+
+@app.get("/api/stream-quicktime/available")
+async def api_stream_quicktime_available():
+    """Whether QuickTime Player is installed, so the menu can grey the option out."""
+    return {"available": is_available()}
 
 
 @app.get("/api/file")
