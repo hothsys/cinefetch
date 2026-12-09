@@ -350,3 +350,41 @@ class TestStreamThrottle:
         seen = asyncio.run(run())
         assert seen and all(v == 1 for v in seen)
         assert ios_device._active_streams == 0
+
+
+class _RecordingAfc:
+    """AFC stub that answers every read at the requested size and records it."""
+
+    def __init__(self, size):
+        self.size = size
+        self.read_sizes = []
+
+    async def stat(self, path):
+        return {"st_size": self.size}
+
+    async def fopen(self, path):
+        return 1
+
+    async def fread(self, handle, n):
+        self.read_sizes.append(n)
+        return b"x" * n
+
+    async def fclose(self, handle):
+        pass
+
+
+def test_stream_reads_4mb_chunks(monkeypatch):
+    """A stream reads 4 MB at a time, so a 9 MB file is 4 + 4 + 1 MB (#113)."""
+    afc = _RecordingAfc(9 * 1024 * 1024)
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid, _label="": _ctx(afc, [])())
+
+    async def run():
+        total = 0
+        async for chunk in ios_device.stream_ios_file("afc://udid-1/DCIM/IMG_9.MOV"):
+            total += len(chunk)
+        return total
+
+    total = asyncio.run(run())
+    assert total == 9 * 1024 * 1024
+    mb = 1024 * 1024
+    assert afc.read_sizes == [4 * mb, 4 * mb, 1 * mb]
