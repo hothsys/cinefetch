@@ -85,6 +85,20 @@ function lightboxNav(delta) {
 
 let _contextMenuFile = null;
 
+// Grey out "Stream in QuickTime" when the server says QuickTime Player is not
+// installed (or the server is not on macOS). null = not answered yet, leave enabled.
+let _quicktimeAvailable = null;
+
+async function fetchQuickTimeAvailable() {
+  try {
+    const res = await fetch("/api/stream-quicktime/available");
+    _quicktimeAvailable = (await res.json()).available === true;
+  } catch {
+    // Leave the option enabled if the check itself fails.
+  }
+}
+fetchQuickTimeAvailable();
+
 function openContextMenu(e, file) {
   _contextMenuFile = file;
   const menu = $("#context-menu");
@@ -92,6 +106,11 @@ function openContextMenu(e, file) {
   const isDeviceFile = file.path.startsWith("afc://");
   revealItem.classList.toggle("disabled", isDeviceFile);
   revealItem.title = isDeviceFile ? "Not available for files on iPhone" : "";
+  const quicktimeItem = menu.querySelector('[data-action="quicktime"]');
+  quicktimeItem.classList.toggle("hidden", file.file_type !== "video");
+  const quicktimeOff = _quicktimeAvailable === false;
+  quicktimeItem.classList.toggle("disabled", quicktimeOff);
+  quicktimeItem.title = quicktimeOff ? "QuickTime Player is not installed on this Mac" : "";
 
   menu.classList.remove("hidden");
   menu.style.left = "0px";
@@ -115,6 +134,7 @@ $("#context-menu").addEventListener("click", (e) => {
   if (!item || item.classList.contains("disabled") || !file) return;
   if (item.dataset.action === "info") openInfoModal(file);
   else if (item.dataset.action === "reveal") revealInFinder(file);
+  else if (item.dataset.action === "quicktime") streamInQuickTime(file);
 });
 
 document.addEventListener("click", (e) => {
@@ -127,6 +147,17 @@ document.addEventListener("contextmenu", (e) => {
 });
 $("#grid-container").addEventListener("scroll", closeContextMenu);
 window.addEventListener("resize", closeContextMenu);
+
+async function streamInQuickTime(file) {
+  try {
+    const res = await fetch(`/api/stream-quicktime?path=${encodeURIComponent(file.path)}`, {
+      method: "POST",
+    });
+    if (!res.ok) alert(`Could not open QuickTime Player: ${await res.text()}`);
+  } catch {
+    alert("Could not reach the server to open QuickTime Player.");
+  }
+}
 
 async function revealInFinder(file) {
   try {
