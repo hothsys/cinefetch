@@ -219,7 +219,13 @@ AFC_CLOSE_TIMEOUT = 5
 # that still wants the video sends a fresh Range request, which is normal
 # media behavior.
 STREAM_IDLE_TIMEOUT = 5
-STREAM_BUFFER_CHUNKS = 2
+# 4 MB reads with 3 in flight (12 MB per stream): 1 MB reads made throughput
+# latency-bound, one USB round trip per MB, well under the ~40 MB/s link
+# (#113). Each read is still capped by the range the player asked for, so
+# small probes and the moov read cost no extra bytes. The importer's copy
+# path already reads in 8 MB chunks without trouble.
+STREAM_CHUNK_SIZE = 4 * 1024 * 1024
+STREAM_BUFFER_CHUNKS = 3
 # Cap concurrent video streams so scrubbing or a seek storm cannot fill every
 # pool slot and starve thumbnails and other short reads (#96). One playing
 # video needs 1-3 slots; beyond the cap, extra stream requests queue here
@@ -495,7 +501,7 @@ async def _read_head_tail(
 
 
 async def stream_ios_file(
-    path: str, start: int = 0, end: int | None = None, chunk_size: int = 1024 * 1024
+    path: str, start: int = 0, end: int | None = None, chunk_size: int = STREAM_CHUNK_SIZE
 ):
     """Stream a device file, or the inclusive byte span start..end of it.
 
