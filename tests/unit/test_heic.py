@@ -4,12 +4,12 @@ problem falls back to the whole-file read."""
 
 import io
 
-import pillow_heif
 import pytest
 from PIL import Image
 
 from app.heic import decode_thumbnail, find_thumbnail
 
+pillow_heif = pytest.importorskip("pillow_heif")  # optional dependency, absent in CI
 pillow_heif.register_heif_opener()
 
 
