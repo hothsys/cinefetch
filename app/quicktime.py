@@ -7,12 +7,17 @@ from urllib.parse import quote
 
 from app import config
 
-_QUICKTIME_APP = "/Applications/QuickTime Player.app"
+# macOS has kept QuickTime Player under /System/Applications since Catalina;
+# older systems and user installs keep it in /Applications.
+_QUICKTIME_APPS = (
+    "/System/Applications/QuickTime Player.app",
+    "/Applications/QuickTime Player.app",
+)
 
 
 def is_available() -> bool:
     """True when QuickTime Player can be opened here: macOS with the app installed."""
-    return sys.platform == "darwin" and os.path.isdir(_QUICKTIME_APP)
+    return sys.platform == "darwin" and any(os.path.isdir(p) for p in _QUICKTIME_APPS)
 
 
 # QuickTime Player's "Open Location": the URL arrives as the first script argument,

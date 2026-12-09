@@ -23,6 +23,11 @@ class TestIsAvailable:
         monkeypatch.setattr(quicktime.os.path, "isdir", lambda p: True)
         assert quicktime.is_available() is True
 
+    def test_available_when_only_the_system_app_exists(self, monkeypatch):
+        monkeypatch.setattr(quicktime.sys, "platform", "darwin")
+        monkeypatch.setattr(quicktime.os.path, "isdir", lambda p: p.startswith("/System/"))
+        assert quicktime.is_available() is True
+
     def test_unavailable_off_macos(self, monkeypatch):
         monkeypatch.setattr(quicktime.sys, "platform", "linux")
         monkeypatch.setattr(quicktime.os.path, "isdir", lambda p: True)
