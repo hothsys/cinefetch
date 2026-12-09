@@ -43,7 +43,7 @@ CineFetch is a local web app: a Python/FastAPI backend that serves both the API 
 | GET | `/api/thumbnail?path=&size=` | JPEG thumbnail (generated on demand, cached) |
 | GET | `/api/file?path=` | Raw file bytes (lightbox full-res image / video streaming) |
 | GET | `/api/metadata?path=` | File info + EXIF/ffprobe fields for the Get Info panel |
-| POST | `/api/reveal?path=` | Reveal a local file or folder in Finder |
+| POST | `/api/reveal?path=` | Open a local folder in Finder |
 | POST | `/api/stream-quicktime?path=` | Open a video in QuickTime Player as a stream from `/api/file` (macOS) |
 | GET | `/api/stream-quicktime/available` | Whether QuickTime Player is installed; the menu greys the option out when not |
 | POST | `/api/import` | Start a bulk copy job; returns a job id |

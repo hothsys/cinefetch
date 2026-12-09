@@ -81,7 +81,7 @@ function lightboxNav(delta) {
   renderLightbox(filtered[lightboxIndex]);
 }
 
-// --- Context Menu (Get Info / Show in Finder) ---
+// --- Context Menu (Get Info) ---
 
 let _contextMenuFile = null;
 
@@ -102,10 +102,6 @@ fetchQuickTimeAvailable();
 function openContextMenu(e, file) {
   _contextMenuFile = file;
   const menu = $("#context-menu");
-  const revealItem = menu.querySelector('[data-action="reveal"]');
-  const isDeviceFile = file.path.startsWith("afc://");
-  revealItem.classList.toggle("disabled", isDeviceFile);
-  revealItem.title = isDeviceFile ? "Not available for files on iPhone" : "";
   const quicktimeItem = menu.querySelector('[data-action="quicktime"]');
   quicktimeItem.classList.toggle("hidden", file.file_type !== "video");
   const quicktimeOff = _quicktimeAvailable === false;
@@ -133,7 +129,6 @@ $("#context-menu").addEventListener("click", (e) => {
   closeContextMenu();
   if (!item || item.classList.contains("disabled") || !file) return;
   if (item.dataset.action === "info") openInfoModal(file);
-  else if (item.dataset.action === "reveal") revealInFinder(file);
   else if (item.dataset.action === "quicktime") streamInQuickTime(file);
 });
 
@@ -156,14 +151,6 @@ async function streamInQuickTime(file) {
     if (!res.ok) alert(`Could not open QuickTime Player: ${await res.text()}`);
   } catch {
     alert("Could not reach the server to open QuickTime Player.");
-  }
-}
-
-async function revealInFinder(file) {
-  try {
-    await fetch(`/api/reveal?path=${encodeURIComponent(file.path)}`, { method: "POST" });
-  } catch {
-    // best-effort
   }
 }
 
