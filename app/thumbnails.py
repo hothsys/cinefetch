@@ -320,6 +320,26 @@ def _thumbnail_from_bytes(
     return _resize_to_jpeg(img, max_size, orientation)
 
 
+def _thumbnail_from_heic_extent(
+    head: bytes,
+    extents: list[tuple[int, int]],
+    chunks: list[bytes],
+    max_end: int,
+    max_size: int,
+) -> bytes | None:
+    """Decode a HEIC's embedded thumbnail from its head and extent bytes.
+    None (the caller reads the whole file) when the decode is not the
+    thumbnail. No rotation: the camera stores the thumbnail upright, and the
+    sparse buffer carries no EXIF, so exif_transpose is a no-op here."""
+    from app.heic import decode_thumbnail
+
+    try:
+        img = decode_thumbnail(head, extents, chunks, max_end, max_size)
+    except Exception:
+        return None
+    return _resize_to_jpeg(img, max_size)
+
+
 def _thumbnail_from_path(file_path: str, max_size: int) -> bytes:
     ext = os.path.splitext(file_path)[1].lower()
     if ext in (".heic", ".heif"):
@@ -509,6 +529,15 @@ async def get_thumbnail(file_path: str, max_size: int = 200, year: int | None = 
 _JPEG_EXTS = {".jpg", ".jpeg"}
 _EXIF_HEADER_SIZE = 128 * 1024
 _DNG_HEADER_SIZE = 256 * 1024
+
+# HEIC grid thumbnails: parse the head for the embedded thumbnail's extent,
+# then read only that range instead of the whole file. _HEIC_THUMB_MIN_FILE
+# keeps the extra round trips for files where a full read is cheap anyway.
+_HEIC_EXTS = (".heic", ".heif")
+_HEIC_HEAD_SIZE = 256 * 1024
+_HEIC_THUMB_MIN_FILE = 3 * 1024 * 1024
+_HEIC_THUMB_MAX_REQUEST = 384
+_HEIC_SPARSE_CAP = 128 * 1024 * 1024
 
 
 def _find_dng_preview(header: bytes) -> tuple[int, int, int] | None:
@@ -726,6 +755,35 @@ async def _get_thumbnail_afc(file_path: str, max_size: int, year: int | None = N
                 if data:
                     cache.store(cache_key, data)
                     return data
+
+            # HEIC: the embedded ~320px thumbnail sits in its own extent, so
+            # a head read plus one ranged read replaces the whole-file
+            # download. Any parse or decode problem falls through to the full
+            # read below. Lightbox sizes skip this: they want the real pixels.
+            if ext in _HEIC_EXTS and max_size <= _HEIC_THUMB_MAX_REQUEST:
+                try:
+                    from app.heic import find_thumbnail
+                    from app.ios_device import get_ios_ranges
+
+                    head = await get_ios_file(file_path, max_bytes=_HEIC_HEAD_SIZE)
+                    found = await asyncio.to_thread(find_thumbnail, head)
+                    if found is not None:
+                        extents, max_end = found
+                        if _HEIC_THUMB_MIN_FILE <= max_end <= _HEIC_SPARSE_CAP:
+                            chunks = await get_ios_ranges(file_path, extents)
+                            data = await asyncio.to_thread(
+                                _thumbnail_from_heic_extent,
+                                head,
+                                extents,
+                                chunks,
+                                max_end,
+                                max_size,
+                            )
+                            if data is not None:
+                                cache.store(cache_key, data)
+                                return data
+                except Exception:
+                    pass  # fall through to the whole-file read
 
             # RAW: parse the DNG/TIFF header to locate the embedded JPEG
             # preview, then read only those bytes (avoids the 100MB+ full file)

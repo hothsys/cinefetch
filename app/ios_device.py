@@ -450,6 +450,44 @@ async def _afc_seek(afc, handle: int, offset: int) -> bool:
         return False
 
 
+async def get_ios_ranges(path: str, ranges: list[tuple[int, int]]) -> list[bytes]:
+    """Read arbitrary (offset, length) ranges of a file in one AFC session.
+    Seeks to each range; when the handle cannot seek, reads and discards
+    forward to it (a backward seek failure raises). Ranges are read in
+    ascending offset order."""
+    from app.afc_pool import pooled_afc
+
+    udid, device_path = parse_afc_path(path)
+    ordered = sorted(ranges)
+    async with pooled_afc(udid, f"read {path}") as afc:
+
+        async def _read():
+            handle = await afc.fopen(device_path)
+            try:
+                out = []
+                pos = 0
+                for offset, length in ordered:
+                    if offset != pos:
+                        if await _afc_seek(afc, handle, offset):
+                            pos = offset
+                        else:
+                            if offset < pos:
+                                raise OSError(f"seek to {offset} failed for {path}")
+                            while pos < offset:
+                                chunk = await afc.fread(handle, min(4 * 1024 * 1024, offset - pos))
+                                if not chunk:
+                                    raise OSError(f"file ended at {pos}, need {offset}")
+                                pos += len(chunk)
+                    data = await afc.fread(handle, length)
+                    out.append(data)
+                    pos = offset + len(data)
+                return out
+            finally:
+                await _fclose_best_effort(afc, handle)
+
+        return await _phone_read(_read(), AFC_READ_TIMEOUT, path)
+
+
 async def get_ios_head_tail(path: str, head_bytes: int, tail_bytes: int) -> tuple[bytes, bytes]:
     """Read the first head_bytes and last tail_bytes of a file. iPhone MOVs
     store the moov atom at the end, so we need both the frame data (head) and
