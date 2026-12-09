@@ -14,6 +14,7 @@ from app import config, logger
 from app.importer import run_import_job
 from app.ios_device import is_afc_path, parse_afc_path, scan_ios_device
 from app.models import ImportRequest
+from app.quicktime import open_stream
 from app.ranges import RangeNotSatisfiable, parse_range
 from app.scanner import scan_volume
 from app.thumbnails import get_thumbnail, purge_legacy_layout
@@ -216,6 +217,19 @@ async def api_debug_pool():
         name = getattr(coro, "__qualname__", None) or task.get_name()
         tasks[name] = tasks.get(name, 0) + 1
     return {"pools": pool_stats(), "semaphores": semaphore_stats(), "tasks": tasks}
+
+
+@app.post("/api/stream-quicktime")
+async def api_stream_quicktime(path: str = Query(...)):
+    """Open a video in QuickTime Player as a stream from /api/file (nothing is copied)."""
+    if not is_afc_path(path) and not os.path.isfile(path):
+        return Response(status_code=404, content="File not found")
+    try:
+        await asyncio.to_thread(open_stream, path)
+    except RuntimeError as e:
+        log.warning("QuickTime stream failed: %s", e)
+        return Response(status_code=502, content=str(e))
+    return {"status": "ok"}
 
 
 @app.get("/api/file")

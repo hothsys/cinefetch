@@ -91,6 +91,9 @@ function openContextMenu(e, file) {
   const isDeviceFile = file.path.startsWith("afc://");
   revealItem.classList.toggle("disabled", isDeviceFile);
   revealItem.title = isDeviceFile ? "Not available for files on iPhone" : "";
+  menu
+    .querySelector('[data-action="quicktime"]')
+    .classList.toggle("hidden", file.file_type !== "video");
 
   menu.classList.remove("hidden");
   menu.style.left = "0px";
@@ -114,6 +117,7 @@ $("#context-menu").addEventListener("click", (e) => {
   if (!item || item.classList.contains("disabled") || !file) return;
   if (item.dataset.action === "info") openInfoModal(file);
   else if (item.dataset.action === "reveal") revealInFinder(file);
+  else if (item.dataset.action === "quicktime") streamInQuickTime(file);
 });
 
 document.addEventListener("click", (e) => {
@@ -126,6 +130,17 @@ document.addEventListener("contextmenu", (e) => {
 });
 $("#grid-container").addEventListener("scroll", closeContextMenu);
 window.addEventListener("resize", closeContextMenu);
+
+async function streamInQuickTime(file) {
+  try {
+    const res = await fetch(`/api/stream-quicktime?path=${encodeURIComponent(file.path)}`, {
+      method: "POST",
+    });
+    if (!res.ok) alert(`Could not open QuickTime Player: ${await res.text()}`);
+  } catch {
+    alert("Could not reach the server to open QuickTime Player.");
+  }
+}
 
 async function revealInFinder(file) {
   try {
