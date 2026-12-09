@@ -16,7 +16,7 @@ from app.ios_device import is_afc_path, parse_afc_path, scan_ios_device
 from app.models import ImportRequest
 from app.ranges import RangeNotSatisfiable, parse_range
 from app.scanner import scan_volume
-from app.thumbnails import get_thumbnail, purge_legacy_layout
+from app.thumbnails import NoPreview, get_thumbnail, purge_legacy_layout
 from app.volumes import list_volumes, volume_events
 
 log = logger.get("server")
@@ -268,6 +268,9 @@ async def api_thumbnail(path: str = Query(...), size: int = Query(300), year: in
         return Response(status_code=404, content="File not found")
     try:
         data = await get_thumbnail(path, size, year or None)
+    except NoPreview:
+        # Not cached anywhere: a later request tries again. The page draws its own placeholder.
+        return Response(status_code=404, content="No preview")
     except Exception:
         log.warning("Thumbnail unavailable: %s", path)
         return Response(status_code=404, content="Device disconnected or file unavailable")

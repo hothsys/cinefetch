@@ -27,7 +27,15 @@ try:
 except ImportError:
     pass
 
-_GRID_SIZE = 128  # the size the grid requests; larger sizes are lightbox previews
+# The grid requests one of these, picked from the cell width and the screen's pixel
+# density (static/grid.js gridThumbSize); anything larger is a lightbox preview.
+_GRID_SIZES = (256, 384)
+_GRID_SIZE = _GRID_SIZES[-1]
+
+
+class NoPreview(Exception):
+    """No preview could be made for this file. Nothing is cached, so a later
+    request tries again, and the client draws its own placeholder."""
 
 
 class _ByteCache(OrderedDict):
@@ -85,8 +93,6 @@ def semaphore_stats() -> dict:
     }
 
 
-_placeholder_bytes: bytes | None = None
-
 # --- Persistent on-disk thumbnail cache ---------------------------------
 # Survives server restarts so the expensive device read + decode happens once
 # per file, ever. Keyed by a hash of path + size (DCIM files are immutable).
@@ -107,7 +113,8 @@ def _disk_kind(max_size: int) -> str:
 
 
 def _disk_path(file_path: str, max_size: int, year: int | None) -> str:
-    name = hashlib.sha1(f"{file_path}|{max_size}".encode()).hexdigest() + ".jpg"
+    # "|2": entries written before placeholders stopped being cached are never read again
+    name = hashlib.sha1(f"{file_path}|{max_size}|2".encode()).hexdigest() + ".jpg"
     return os.path.join(_DISK_CACHE_DIR, _disk_kind(max_size), _year_folder(year), name)
 
 
@@ -212,16 +219,6 @@ def clear_disk_cache() -> int:
     return count
 
 
-def _get_placeholder() -> bytes:
-    global _placeholder_bytes
-    if _placeholder_bytes is None:
-        img = Image.new("RGB", (1, 1), (80, 80, 80))
-        buf = BytesIO()
-        img.save(buf, format="JPEG")
-        _placeholder_bytes = buf.getvalue()
-    return _placeholder_bytes
-
-
 # EXIF orientation value -> sequence of PIL transpose ops (matches exif_transpose)
 _ORIENT_OPS = {
     2: [Image.FLIP_LEFT_RIGHT],
@@ -262,12 +259,13 @@ def _resize_to_jpeg(img: Image.Image, max_size: int, orientation: int | None = N
 
 
 def _demosaic_two(
-    file_bytes: bytes, ext: str, max_size: int, grid_size: int
-) -> tuple[bytes, bytes | None]:
+    file_bytes: bytes, ext: str, max_size: int, grid_sizes: tuple[int, ...]
+) -> tuple[bytes, dict[int, bytes]]:
     """Full RAW demosaic: slow (~2s) and memory-heavy, done once, then resized
-    to both the requested size and the grid size so a lightbox preview also
-    yields the grid thumbnail without demosaicing twice. Returns
-    (requested_bytes, grid_bytes_or_None)."""
+    to the requested size and every grid size so a lightbox preview also
+    yields the grid thumbnails without demosaicing twice. Returns
+    (requested_bytes, {grid_size: bytes} for the grid sizes other than the
+    requested one)."""
     with tempfile.NamedTemporaryFile(suffix=ext, delete=True) as tmp:
         tmp.write(file_bytes)
         tmp.flush()
@@ -279,13 +277,13 @@ def _demosaic_two(
                 raw.close()
     img = Image.fromarray(rgb)
     data = _resize_to_jpeg(img, max_size)
-    grid = _resize_to_jpeg(img, grid_size) if max_size != grid_size else None
-    return data, grid
+    grids = {g: _resize_to_jpeg(img, g) for g in grid_sizes if g != max_size}
+    return data, grids
 
 
 def _thumbnail_raw(file_path: str, max_size: int) -> bytes:
     if rawpy is None:
-        return _get_placeholder()
+        raise NoPreview("rawpy is not installed")
     raw = rawpy.imread(file_path)
     try:
         thumb = raw.extract_thumb()
@@ -361,7 +359,7 @@ def _thumbnail_video(file_path: str, max_size: int) -> bytes:
                 return _resize_to_jpeg(img, max_size)
         except Exception:
             pass
-    return _video_placeholder(max_size)
+    raise NoPreview("no video frame")
 
 
 def _reconstruct_mov(head: bytes, tail: bytes) -> bytes | None:
@@ -410,24 +408,6 @@ def _thumbnail_from_bytes_via_tempfile(
         tmp.flush()
         with _suppress_c_stderr():
             return processor(tmp.name, max_size)
-
-
-def _video_placeholder(max_size: int) -> bytes:
-    size = min(max_size, 200)
-    img = Image.new("RGB", (size, size), (28, 28, 33))
-    from PIL import ImageDraw
-
-    draw = ImageDraw.Draw(img)
-    cx, cy = size // 2, size // 2
-    r = size // 5
-    tri = [(cx - r // 2, cy - r), (cx - r // 2, cy + r), (cx + r, cy)]
-    draw.polygon(tri, fill=(200, 200, 200))
-    draw.ellipse(
-        [cx - r * 1.4, cy - r * 1.4, cx + r * 1.4, cy + r * 1.4], outline=(100, 100, 100), width=2
-    )
-    buf = BytesIO()
-    img.save(buf, format="JPEG", quality=60)
-    return buf.getvalue()
 
 
 # Max bytes to read from a RAW file, enough for the embedded JPEG preview
@@ -489,21 +469,6 @@ def _dng_orientation(header: bytes) -> int:
     return 1
 
 
-def _raw_placeholder(max_size: int) -> bytes:
-    size = min(max_size, 200)
-    img = Image.new("RGB", (size, size), (28, 28, 33))
-    from PIL import ImageDraw
-
-    draw = ImageDraw.Draw(img)
-    cx, cy = size // 2, size // 2
-    r = size // 4
-    draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(120, 120, 120), width=2)
-    draw.ellipse([cx - r // 3, cy - r // 3, cx + r // 3, cy + r // 3], fill=(120, 120, 120))
-    buf = BytesIO()
-    img.save(buf, format="JPEG", quality=60)
-    return buf.getvalue()
-
-
 async def get_thumbnail(file_path: str, max_size: int = 200, year: int | None = None) -> bytes:
     from app.ios_device import is_afc_path
 
@@ -532,8 +497,8 @@ async def get_thumbnail(file_path: str, max_size: int = 200, year: int | None = 
                     data = await asyncio.to_thread(_thumbnail_video, file_path, max_size)
                 else:
                     data = await asyncio.to_thread(_thumbnail_from_path, file_path, max_size)
-            except Exception:
-                data = _get_placeholder()
+            except Exception as exc:
+                raise NoPreview(str(exc)) from exc
         cache.store(cache_key, data)
 
     # 4. write-through to disk cache
@@ -738,8 +703,8 @@ async def _get_thumbnail_afc(file_path: str, max_size: int, year: int | None = N
                 data = await asyncio.to_thread(
                     _thumbnail_from_bytes_via_tempfile, video_bytes, ext, max_size, _thumbnail_video
                 )
-        except Exception:
-            data = _video_placeholder(max_size)
+        except Exception as exc:
+            raise NoPreview(str(exc)) from exc
         cache.store(cache_key, data)
         return data
 
@@ -788,22 +753,20 @@ async def _get_thumbnail_afc(file_path: str, max_size: int, year: int | None = N
                 # active scrolling, and the result is cached to disk + pre-warmed.
                 full = await get_ios_file(file_path)
                 async with _process_semaphore:
-                    data, grid = await asyncio.to_thread(
-                        _demosaic_two, full, ext, max_size, _GRID_SIZE
+                    data, grids = await asyncio.to_thread(
+                        _demosaic_two, full, ext, max_size, _GRID_SIZES
                     )
                 # Reuse the same decode to also populate the grid thumbnail, so a
                 # lightbox demosaic paints its result back to the grid cell.
-                if grid is not None:
-                    _grid_cache.store((file_path, _GRID_SIZE), grid)
-                    _disk_put(file_path, _GRID_SIZE, grid, year)
+                for grid_size, grid in grids.items():
+                    _grid_cache.store((file_path, grid_size), grid)
+                    _disk_put(file_path, grid_size, grid, year)
                 cache.store(cache_key, data)
                 return data
             else:
                 file_bytes = await get_ios_file(file_path)
-    except Exception:
-        data = _raw_placeholder(max_size) if ext in RAW_EXTENSIONS else _get_placeholder()
-        cache.store(cache_key, data)
-        return data
+    except Exception as exc:
+        raise NoPreview(str(exc)) from exc
 
     async with _process_semaphore:
         try:
@@ -813,8 +776,8 @@ async def _get_thumbnail_afc(file_path: str, max_size: int, year: int | None = N
                 )
             else:
                 data = await asyncio.to_thread(_thumbnail_from_bytes, file_bytes, max_size)
-        except Exception:
-            data = _raw_placeholder(max_size) if ext in RAW_EXTENSIONS else _get_placeholder()
+        except Exception as exc:
+            raise NoPreview(str(exc)) from exc
 
     cache.store(cache_key, data)
     return data

@@ -157,3 +157,34 @@ class TestHeicShrinksBeforeRotating:
         out = Image.open(BytesIO(t._thumbnail_from_bytes(data, 128)))
         portrait = orientation in (6, 8)
         assert (out.height > out.width) == portrait
+
+
+class TestNoPreview:
+    def _run(self, tmp_path, monkeypatch, name, content):
+        import asyncio
+
+        monkeypatch.setattr(t, "_DISK_CACHE_DIR", str(tmp_path / "cache"))
+        t._grid_cache.clear()
+        t._grid_cache.nbytes = 0
+        f = tmp_path / name
+        f.write_bytes(content)
+        return f, asyncio.run
+
+    def test_unreadable_image_raises_and_caches_nothing(self, tmp_path, monkeypatch):
+        f, run = self._run(tmp_path, monkeypatch, "bad.jpg", b"not an image")
+        with pytest.raises(t.NoPreview):
+            run(t.get_thumbnail(str(f), 256, 2024))
+        assert (str(f), 256) not in t._grid_cache
+        assert t._disk_get(str(f), 256, 2024) is None
+
+    def test_retry_succeeds_once_the_file_is_readable(self, tmp_path, monkeypatch):
+        f, run = self._run(tmp_path, monkeypatch, "retry.jpg", b"not an image")
+        with pytest.raises(t.NoPreview):
+            run(t.get_thumbnail(str(f), 256, 2024))
+        f.write_bytes(_jpeg_bytes(size=400))
+        data = run(t.get_thumbnail(str(f), 256, 2024))
+        assert Image.open(BytesIO(data)).size[0] == 256
+
+    def test_grid_sizes_are_grid_class(self):
+        assert all(t._mem_cache(s) is t._grid_cache for s in t._GRID_SIZES)
+        assert t._mem_cache(1600) is t._preview_cache
