@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.datastructures import MutableHeaders
 
 from app import config, logger
 from app.importer import run_import_job
@@ -34,23 +34,44 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title=config.NAME, lifespan=lifespan)
 
 
-class AccessLogMiddleware(BaseHTTPMiddleware):
-    """Logs API timings and keeps the browser from caching static assets."""
+class AccessLogMiddleware:
+    """Logs API timings and keeps the browser from caching static assets.
 
-    async def dispatch(self, request, call_next):
-        path = request.url.path
+    Pure ASGI, not BaseHTTPMiddleware: BaseHTTPMiddleware re-buffers every
+    chunk of a streaming response, which costs throughput on the /api/file
+    video streams. Here chunks pass straight through and the timing is
+    logged when the final body chunk goes out.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope["path"]
         start = time.time()
-        response = await call_next(request)
-        elapsed = time.time() - start
-        if path.startswith("/api/"):
-            log.info("%s %s → %d (%.2fs)", request.method, path, response.status_code, elapsed)
-            if elapsed > 5:
-                log.warning(
-                    "Slow /api response start: %s %s took %.2fs", request.method, path, elapsed
-                )
-        if path.startswith("/static/"):
-            response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
-        return response
+        status = 0
+
+        async def send_logged(message):
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+                if path.startswith("/static/"):
+                    headers = MutableHeaders(raw=message["headers"])
+                    headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+            elif message["type"] == "http.response.body" and not message.get("more_body"):
+                elapsed = time.time() - start
+                if path.startswith("/api/"):
+                    log.info("%s %s → %d (%.2fs)", scope["method"], path, status, elapsed)
+                    if elapsed > 5:
+                        log.warning(
+                            "Slow /api response: %s %s took %.2fs", scope["method"], path, elapsed
+                        )
+            await send(message)
+
+        await self.app(scope, receive, send_logged)
 
 
 app.add_middleware(AccessLogMiddleware)
@@ -222,13 +243,12 @@ async def api_debug_pool():
 @app.post("/api/stream-quicktime")
 async def api_stream_quicktime(path: str = Query(...)):
     """Open a video in QuickTime Player as a stream from /api/file (nothing is copied)."""
-    if not is_afc_path(path) and not os.path.isfile(path):
-        return Response(status_code=404, content="File not found")
     try:
         await asyncio.to_thread(open_stream, path)
     except RuntimeError as e:
+        # The detail stays in the log; the response carries a fixed message.
         log.warning("QuickTime stream failed: %s", e)
-        return Response(status_code=502, content=str(e))
+        return Response(status_code=502, content="Could not open QuickTime Player")
     return {"status": "ok"}
 
 
