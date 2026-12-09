@@ -188,3 +188,32 @@ class TestNoPreview:
     def test_grid_sizes_are_grid_class(self):
         assert all(t._mem_cache(s) is t._grid_cache for s in t._GRID_SIZES)
         assert t._mem_cache(1600) is t._preview_cache
+
+
+class TestGridThumbnailsYieldToStreams:
+    """Grid thumbnails wait for open streams; lightbox previews do not (#111)."""
+
+    def _wait_calls(self, monkeypatch, max_size, path):
+        import asyncio
+
+        from app import ios_device
+
+        calls = []
+
+        async def fake_wait():
+            calls.append(1)
+
+        async def fake_head_tail(path, head_bytes, tail_bytes):
+            return b"head", b""
+
+        monkeypatch.setattr(ios_device, "wait_for_idle_streams", fake_wait)
+        monkeypatch.setattr(ios_device, "get_ios_head_tail", fake_head_tail)
+        monkeypatch.setattr(t, "_thumbnail_from_bytes_via_tempfile", lambda *a, **k: b"jpeg")
+        asyncio.run(t._get_thumbnail_afc(path, max_size))
+        return calls
+
+    def test_grid_size_waits(self, monkeypatch):
+        assert self._wait_calls(monkeypatch, 128, "afc://u/DCIM/100APPLE/IMG_3101.MOV") == [1]
+
+    def test_lightbox_size_does_not_wait(self, monkeypatch):
+        assert self._wait_calls(monkeypatch, 1600, "afc://u/DCIM/100APPLE/IMG_3102.MOV") == []

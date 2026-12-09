@@ -227,6 +227,30 @@ STREAM_BUFFER_CHUNKS = 2
 VIDEO_STREAM_LIMIT = 4
 _video_stream_slots = asyncio.Semaphore(VIDEO_STREAM_LIMIT)
 
+# Playback wins the cable: while a phone file streams, grid thumbnail
+# generation waits instead of sharing the ~40 MB/s USB link (#111).
+_active_streams = 0
+_streams_idle = asyncio.Event()
+_streams_idle.set()
+
+
+def _stream_opened() -> None:
+    global _active_streams
+    _active_streams += 1
+    _streams_idle.clear()
+
+
+def _stream_closed() -> None:
+    global _active_streams
+    _active_streams = max(0, _active_streams - 1)
+    if _active_streams == 0:
+        _streams_idle.set()
+
+
+async def wait_for_idle_streams() -> None:
+    """Return once no phone file is streaming (at once when none is)."""
+    await _streams_idle.wait()
+
 
 async def _phone_read(coro, timeout: float, what: str):
     """Bound a phone read and make a wedged phone loud in the log (#96)."""
@@ -542,6 +566,7 @@ async def stream_ios_file(
                 await asyncio.wait_for(queue.put(item), STREAM_IDLE_TIMEOUT)
 
     producer = asyncio.create_task(produce())
+    _stream_opened()
     try:
         while True:
             item = await queue.get()
@@ -551,6 +576,7 @@ async def stream_ios_file(
                 raise item
             yield item
     finally:
+        _stream_closed()
         if not producer.done():
             producer.cancel()
         with suppress(BaseException):
