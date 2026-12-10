@@ -9,8 +9,6 @@ on:
   workflow_run:
     workflows: ["Unit Tests", "Lint", "e2e"]
     types: [completed]
-  schedule:
-    - cron: "*/15 * * * *"
   workflow_dispatch:
 
 concurrency:
