@@ -21,4 +21,5 @@ jobs:
         static
         app.conf
         requirements.txt
+        server.sh
 
