@@ -1,5 +1,4 @@
 name: PR dependency audit
-
 on:
   pull_request:
     paths:
@@ -7,7 +6,6 @@ on:
       - tests/package.json
       - tests/package-lock.json
       - osv-scanner.toml
-      - .github/workflows/**
 
 permissions:
   contents: read
