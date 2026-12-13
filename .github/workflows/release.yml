@@ -1,0 +1,26 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  release:
+    uses: hothsys/.github/.github/workflows/reusable-release.yml@v2
+    with:
+      tag: ${{ github.ref_name }}
+      artifact-name: cinefetch-web
+      artifact-path: |
+        run.py
+        app
+        static
+        app.conf
+        requirements.txt
+        server.sh
+      app-kind: zip
+      # A release must use the tested main artifact, not a rebuild on the tag.
+      build-command: ""
