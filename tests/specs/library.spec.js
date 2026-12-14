@@ -111,7 +111,6 @@ test("debug pool endpoint answers", async ({ request }) => {
 });
 
 test("import result summary stays until dismissed", async ({ page }) => {
-  await page.clock.install();
   await page.goto("/");
   await page.evaluate(() => {
     document.querySelector("#progress-container").classList.remove("hidden");
@@ -133,7 +132,7 @@ test("import result summary stays until dismissed", async ({ page }) => {
     "Failed: missing.jpg: not found",
     "Warning: IMG_1.AAE: denied",
   ]);
-  await page.clock.fastForward(6000);
+  await page.waitForTimeout(5500); // past the old five-second auto-hide
   await expect(page.locator("#progress-container")).toBeVisible();
   await page.locator("#progress-dismiss").click();
   await expect(page.locator("#progress-container")).toBeHidden();
