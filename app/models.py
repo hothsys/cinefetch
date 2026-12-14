@@ -47,6 +47,7 @@ class ImportRequest(BaseModel):
 class ImportProgress(BaseModel):
     total: int
     completed: int
+    succeeded: int = 0
     current_file: str = ""
     errors: list[dict] = []
     status: str = "running"

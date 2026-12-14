@@ -348,7 +348,13 @@ async def api_import_progress(job_id: str):
             try:
                 progress = await asyncio.wait_for(queue.get(), timeout=30)
                 yield f"data: {json.dumps(progress.model_dump())}\n\n"
-                if progress.status in ("completed", "completed_with_errors", "cancelled", "error"):
+                if progress.status in (
+                    "completed",
+                    "completed_with_errors",
+                    "completed_with_warnings",
+                    "cancelled",
+                    "error",
+                ):
                     yield f"event: done\ndata: {json.dumps(progress.model_dump())}\n\n"
                     _import_jobs.pop(job_id, None)
                     return

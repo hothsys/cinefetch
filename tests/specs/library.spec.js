@@ -109,3 +109,32 @@ test("debug pool endpoint answers", async ({ request }) => {
   expect(body).toHaveProperty("semaphores");
   expect(body).toHaveProperty("tasks");
 });
+
+test("import result summary stays until dismissed", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("/");
+  await page.evaluate(() => {
+    document.querySelector("#progress-container").classList.remove("hidden");
+    finishImport({
+      status: "completed_with_errors",
+      total: 2,
+      completed: 2,
+      succeeded: 1,
+      errors: [
+        { file: "missing.jpg", error: "not found", kind: "media" },
+        { file: "IMG_1.AAE", error: "denied", kind: "companion" },
+      ],
+    });
+  });
+  await expect(page.locator("#progress-text")).toHaveText(
+    "1 imported, 1 failed, 1 companion warnings.",
+  );
+  await expect(page.locator("#progress-errors li")).toHaveText([
+    "Failed: missing.jpg: not found",
+    "Warning: IMG_1.AAE: denied",
+  ]);
+  await page.clock.fastForward(6000);
+  await expect(page.locator("#progress-container")).toBeVisible();
+  await page.locator("#progress-dismiss").click();
+  await expect(page.locator("#progress-container")).toBeHidden();
+});
