@@ -308,9 +308,7 @@ class TestImportSummary:
         src = tmp_path / "My Photos" / "2026 Trip"
         src.mkdir(parents=True)
         out = tmp_path / "out"
-        items = self._run(
-            ImportRequest(files=[str(src / "missing.jpg")], output_dir=str(out))
-        )
+        items = self._run(ImportRequest(files=[str(src / "missing.jpg")], output_dir=str(out)))
         final = items[-1]
         assert final.status == "completed_with_errors"
         assert final.errors == [
@@ -322,9 +320,7 @@ class TestImportSummary:
     def test_import_level_failure_is_not_a_failed_file_row(self, tmp_path):
         blocker = tmp_path / "not a folder"
         blocker.write_bytes(b"x")
-        items = self._run(
-            ImportRequest(files=[str(tmp_path / "a.jpg")], output_dir=str(blocker))
-        )
+        items = self._run(ImportRequest(files=[str(tmp_path / "a.jpg")], output_dir=str(blocker)))
         final = items[-1]
         assert final.status == "error"
         assert len(final.errors) == 1

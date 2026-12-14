@@ -111,8 +111,7 @@ function finishImport(progress) {
   list.replaceChildren(
     ...entries.map((e) => {
       const li = document.createElement("li");
-      const label =
-        e.kind === "companion" ? "Warning" : e.kind === "import" ? "Import" : "Failed";
+      const label = e.kind === "companion" ? "Warning" : e.kind === "import" ? "Import" : "Failed";
       li.textContent = e.file
         ? `${label}: ${e.file}: ${e.error || "unknown error"}`
         : `${label}: ${e.error || "unknown error"}`;
