@@ -143,15 +143,28 @@ async def _copy_one(source: str, dest: str) -> str | None:
                 os.remove(dest)
         except OSError:
             pass
-        return str(e)
+        return _reason(e)
     return None
 
 
-def _entry(path: str, error: str, kind: str) -> dict:
-    # File name and a short reason only: strip directory prefixes from the
-    # message so full filesystem paths never reach the summary.
-    reason = re.sub(r"(?:[A-Za-z]:)?(?:/[^\s'\"]+)+/([^\s'\"]+)", r"\1", str(error))
-    return {"file": os.path.basename(path), "error": reason[:200], "kind": kind}
+def _reason(error: Exception) -> str:
+    # Short reason from the error itself, never the raw exception string:
+    # that embeds full filesystem paths, including folders with spaces or
+    # backslash separators that no path regex reliably strips.
+    if isinstance(error, OSError) and error.strerror:
+        return error.strerror
+    message = str(error)
+    if message and "/" not in message and "\\" not in message:
+        return message[:200]
+    return type(error).__name__
+
+
+def _entry(path: str, reason: str, kind: str) -> dict:
+    # File name and a short reason only, so full filesystem paths never
+    # reach the summary. Split on both separators: a Windows-style path
+    # has no "/" for os.path.basename to split on here.
+    name = re.split(r"[/\\]", path.rstrip("/\\"))[-1] if path else ""
+    return {"file": name, "error": reason[:200], "kind": kind}
 
 
 async def _find_sidecars(source: str) -> list[str]:
@@ -241,7 +254,9 @@ async def import_files(
                         if side_err:
                             errors.append(_entry(side, side_err, "companion"))
                 except Exception as e:
-                    errors.append(_entry(source, f"sidecar lookup failed: {e}", "companion"))
+                    errors.append(
+                        _entry(source, f"sidecar lookup failed: {_reason(e)}", "companion")
+                    )
 
         async with lock:
             completed += 1
@@ -295,6 +310,8 @@ async def run_import_job(
                 total=len(request.files),
                 completed=0,
                 status="error",
-                errors=[_entry(request.output_dir, str(e), "media")],
+                # Import-level failure, kept separate from a failed media
+                # row so the output folder is not shown as a failed file.
+                errors=[_entry("", _reason(e), "import")],
             )
         )

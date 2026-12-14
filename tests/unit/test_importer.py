@@ -290,7 +290,7 @@ class TestImportSummary:
 
         async def flaky_copy(source, dest):
             if source.endswith(".AAE"):
-                return f"denied copying {source}"
+                return "Permission denied"
             return await real_copy(source, dest)
 
         monkeypatch.setattr(importer, "_copy_one", flaky_copy)
@@ -300,6 +300,34 @@ class TestImportSummary:
         assert final.status == "completed_with_warnings"
         assert final.succeeded == 1
         assert final.errors == [
-            {"file": "IMG_1.AAE", "error": "denied copying IMG_1.AAE", "kind": "companion"}
+            {"file": "IMG_1.AAE", "error": "Permission denied", "kind": "companion"}
         ]
         assert (out / "IMG_1.MOV").read_bytes() == b"mov"
+
+    def test_failed_copy_in_folder_with_spaces_shows_no_path(self, tmp_path):
+        src = tmp_path / "My Photos" / "2026 Trip"
+        src.mkdir(parents=True)
+        out = tmp_path / "out"
+        items = self._run(
+            ImportRequest(files=[str(src / "missing.jpg")], output_dir=str(out))
+        )
+        final = items[-1]
+        assert final.status == "completed_with_errors"
+        assert final.errors == [
+            {"file": "missing.jpg", "error": "No such file or directory", "kind": "media"}
+        ]
+        assert "My Photos" not in str(final.errors)
+        assert str(tmp_path) not in str(final.errors)
+
+    def test_import_level_failure_is_not_a_failed_file_row(self, tmp_path):
+        blocker = tmp_path / "not a folder"
+        blocker.write_bytes(b"x")
+        items = self._run(
+            ImportRequest(files=[str(tmp_path / "a.jpg")], output_dir=str(blocker))
+        )
+        final = items[-1]
+        assert final.status == "error"
+        assert len(final.errors) == 1
+        assert final.errors[0]["kind"] == "import"
+        assert final.errors[0]["file"] == ""
+        assert str(tmp_path) not in str(final.errors)

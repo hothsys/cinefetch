@@ -85,7 +85,7 @@ function finishImport(progress) {
   updateImportButton();
 
   const entries = progress.errors || [];
-  const failed = entries.filter((e) => e.kind !== "companion");
+  const failed = entries.filter((e) => e.kind === "media");
   const warnings = entries.filter((e) => e.kind === "companion");
   const imported = progress.succeeded ?? Math.max(0, progress.completed - failed.length);
   const parts = [`${imported.toLocaleString()} file${imported === 1 ? "" : "s"} imported`];
@@ -111,8 +111,11 @@ function finishImport(progress) {
   list.replaceChildren(
     ...entries.map((e) => {
       const li = document.createElement("li");
-      const label = e.kind === "companion" ? "Warning" : "Failed";
-      li.textContent = `${label}: ${e.file || "Import"}: ${e.error || "unknown error"}`;
+      const label =
+        e.kind === "companion" ? "Warning" : e.kind === "import" ? "Import" : "Failed";
+      li.textContent = e.file
+        ? `${label}: ${e.file}: ${e.error || "unknown error"}`
+        : `${label}: ${e.error || "unknown error"}`;
       return li;
     }),
   );
