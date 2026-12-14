@@ -126,7 +126,7 @@ test("import result summary stays until dismissed", async ({ page }) => {
     });
   });
   await expect(page.locator("#progress-text")).toHaveText(
-    "1 imported, 1 failed, 1 companion warnings.",
+    "1 file imported, 1 failed, 1 companion warnings.",
   );
   await expect(page.locator("#progress-errors li")).toHaveText([
     "Failed: missing.jpg: not found",

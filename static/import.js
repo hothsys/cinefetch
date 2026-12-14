@@ -88,7 +88,7 @@ function finishImport(progress) {
   const failed = entries.filter((e) => e.kind !== "companion");
   const warnings = entries.filter((e) => e.kind === "companion");
   const imported = progress.succeeded ?? Math.max(0, progress.completed - failed.length);
-  const parts = [`${imported.toLocaleString()} imported`];
+  const parts = [`${imported.toLocaleString()} file${imported === 1 ? "" : "s"} imported`];
   if (failed.length) parts.push(`${failed.length} failed`);
   if (warnings.length) parts.push(`${warnings.length} companion warnings`);
 
