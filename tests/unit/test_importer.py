@@ -210,6 +210,94 @@ class TestSidecars:
         assert items[-1].status == "completed"
         assert [p.name for p in out.iterdir()] == ["a.jpg"]
 
+    def test_orphan_sidecar_is_not_overwritten_and_pair_moves_together(self, tmp_path):
+        # An existing sidecar with no matching media: the media name looks
+        # free, but importing onto that stem would overwrite the sidecar.
+        src = tmp_path / "src"
+        src.mkdir()
+        (src / "IMG_1.JPG").write_bytes(b"new-jpg")
+        (src / "IMG_1.XMP").write_bytes(b"new-xmp")
+        out = tmp_path / "out"
+        out.mkdir()
+        (out / "IMG_1.XMP").write_bytes(b"existing-xmp")
+        items = self._run(ImportRequest(files=[str(src / "IMG_1.JPG")], output_dir=str(out)))
+        assert items[-1].status == "completed"
+        assert (out / "IMG_1.XMP").read_bytes() == b"existing-xmp"
+        assert not (out / "IMG_1.JPG").exists()
+        assert (out / "IMG_1_1.JPG").read_bytes() == b"new-jpg"
+        assert (out / "IMG_1_1.XMP").read_bytes() == b"new-xmp"
+
+    def test_existing_media_and_sidecar_unchanged_pair_suffixes_together(self, tmp_path):
+        src = tmp_path / "src"
+        src.mkdir()
+        (src / "IMG_1.JPG").write_bytes(b"new-jpg")
+        (src / "IMG_1.XMP").write_bytes(b"new-xmp")
+        out = tmp_path / "out"
+        out.mkdir()
+        (out / "IMG_1.JPG").write_bytes(b"existing-jpg")
+        (out / "IMG_1.XMP").write_bytes(b"existing-xmp")
+        (out / "IMG_1_1.XMP").write_bytes(b"orphan-xmp")
+        items = self._run(ImportRequest(files=[str(src / "IMG_1.JPG")], output_dir=str(out)))
+        assert items[-1].status == "completed"
+        assert (out / "IMG_1.JPG").read_bytes() == b"existing-jpg"
+        assert (out / "IMG_1.XMP").read_bytes() == b"existing-xmp"
+        assert (out / "IMG_1_1.XMP").read_bytes() == b"orphan-xmp"
+        # _1 is blocked by the orphan sidecar alone, so the pair lands on _2.
+        assert (out / "IMG_1_2.JPG").read_bytes() == b"new-jpg"
+        assert (out / "IMG_1_2.XMP").read_bytes() == b"new-xmp"
+
+    def test_two_media_sharing_a_stem_keep_matching_sidecar_stems(self, tmp_path):
+        # IMG_1.JPG and IMG_1.HEIC are distinct media names but share the
+        # stem, so both sidecars would land on IMG_1.XMP without a unit
+        # reservation. Each media must end up with a sidecar on its own stem.
+        src = tmp_path / "src"
+        src.mkdir()
+        (src / "IMG_1.JPG").write_bytes(b"jpg")
+        (src / "IMG_1.HEIC").write_bytes(b"heic")
+        (src / "IMG_1.XMP").write_bytes(b"xmp")
+        out = tmp_path / "out"
+        items = self._run(
+            ImportRequest(
+                files=[str(src / "IMG_1.JPG"), str(src / "IMG_1.HEIC")],
+                output_dir=str(out),
+            )
+        )
+        assert items[-1].status == "completed"
+        names = sorted(p.name for p in out.iterdir())
+        assert len(names) == 4
+        media_stems = {os.path.splitext(n)[0] for n in names if not n.endswith(".XMP")}
+        sidecar_stems = {os.path.splitext(n)[0] for n in names if n.endswith(".XMP")}
+        assert media_stems == {"IMG_1", "IMG_1_1"}
+        assert sidecar_stems == media_stems
+        for stem in sidecar_stems:
+            assert (out / f"{stem}.XMP").read_bytes() == b"xmp"
+
+    def test_edited_and_original_each_get_the_shared_sidecar(self, tmp_path):
+        # _find_sidecars pairs IMG_5.AAE with both IMG_5.JPG and the edited
+        # IMG_E5.JPG. Both imports keep a copy on their own stem; neither
+        # overwrites the other.
+        src = tmp_path / "src"
+        src.mkdir()
+        (src / "IMG_5.JPG").write_bytes(b"original")
+        (src / "IMG_E5.JPG").write_bytes(b"edited")
+        (src / "IMG_5.AAE").write_bytes(b"aae")
+        out = tmp_path / "out"
+        items = self._run(
+            ImportRequest(
+                files=[str(src / "IMG_5.JPG"), str(src / "IMG_E5.JPG")],
+                output_dir=str(out),
+            )
+        )
+        assert items[-1].status == "completed"
+        assert sorted(p.name for p in out.iterdir()) == [
+            "IMG_5.AAE",
+            "IMG_5.JPG",
+            "IMG_E5.AAE",
+            "IMG_E5.JPG",
+        ]
+        assert (out / "IMG_5.AAE").read_bytes() == b"aae"
+        assert (out / "IMG_E5.AAE").read_bytes() == b"aae"
+
     def test_phone_sidecars_are_found_and_copied(self, tmp_path, monkeypatch):
         from app import importer
 
