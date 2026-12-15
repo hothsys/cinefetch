@@ -1005,8 +1005,19 @@ footer::before {
 #progress-container {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
   flex: 1;
+}
+
+#progress-errors {
+  flex-basis: 100%;
+  max-height: 120px;
+  overflow-y: auto;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 #progress-bar {

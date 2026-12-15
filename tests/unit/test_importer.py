@@ -245,3 +245,85 @@ class TestSidecars:
         )
         assert items[-1].status == "completed"
         assert sorted(p.name for p in out.iterdir()) == ["IMG_9.AAE", "IMG_9.MOV"]
+
+
+class TestImportSummary:
+    def _run(self, request):
+        async def go():
+            queue = asyncio.Queue()
+            await run_import_job(request, queue, asyncio.Event())
+            items = []
+            while not queue.empty():
+                items.append(queue.get_nowait())
+            return items
+
+        return asyncio.run(go())
+
+    def test_one_failed_media_copy_reports_one_success(self, tmp_path):
+        src = tmp_path / "src"
+        src.mkdir()
+        (src / "good.jpg").write_bytes(b"data")
+        out = tmp_path / "out"
+        items = self._run(
+            ImportRequest(
+                files=[str(src / "good.jpg"), str(src / "missing.jpg")],
+                output_dir=str(out),
+            )
+        )
+        final = items[-1]
+        assert final.status == "completed_with_errors"
+        assert final.succeeded == 1
+        assert final.completed == 2
+        assert final.succeeded + len(final.errors) == final.completed
+        assert final.errors[0]["kind"] == "media"
+        assert final.errors[0]["file"] == "missing.jpg"
+        assert str(src) not in final.errors[0]["error"]
+
+    def test_companion_failure_is_a_warning_not_a_failed_copy(self, tmp_path, monkeypatch):
+        from app import importer
+
+        src = tmp_path / "src"
+        src.mkdir()
+        (src / "IMG_1.MOV").write_bytes(b"mov")
+        (src / "IMG_1.AAE").write_bytes(b"aae")
+        real_copy = importer._copy_one
+
+        async def flaky_copy(source, dest):
+            if source.endswith(".AAE"):
+                return "Permission denied"
+            return await real_copy(source, dest)
+
+        monkeypatch.setattr(importer, "_copy_one", flaky_copy)
+        out = tmp_path / "out"
+        items = self._run(ImportRequest(files=[str(src / "IMG_1.MOV")], output_dir=str(out)))
+        final = items[-1]
+        assert final.status == "completed_with_warnings"
+        assert final.succeeded == 1
+        assert final.errors == [
+            {"file": "IMG_1.AAE", "error": "Permission denied", "kind": "companion"}
+        ]
+        assert (out / "IMG_1.MOV").read_bytes() == b"mov"
+
+    def test_failed_copy_in_folder_with_spaces_shows_no_path(self, tmp_path):
+        src = tmp_path / "My Photos" / "2026 Trip"
+        src.mkdir(parents=True)
+        out = tmp_path / "out"
+        items = self._run(ImportRequest(files=[str(src / "missing.jpg")], output_dir=str(out)))
+        final = items[-1]
+        assert final.status == "completed_with_errors"
+        assert final.errors == [
+            {"file": "missing.jpg", "error": "No such file or directory", "kind": "media"}
+        ]
+        assert "My Photos" not in str(final.errors)
+        assert str(tmp_path) not in str(final.errors)
+
+    def test_import_level_failure_is_not_a_failed_file_row(self, tmp_path):
+        blocker = tmp_path / "not a folder"
+        blocker.write_bytes(b"x")
+        items = self._run(ImportRequest(files=[str(tmp_path / "a.jpg")], output_dir=str(blocker)))
+        final = items[-1]
+        assert final.status == "error"
+        assert len(final.errors) == 1
+        assert final.errors[0]["kind"] == "import"
+        assert final.errors[0]["file"] == ""
+        assert str(tmp_path) not in str(final.errors)

@@ -1,5 +1,6 @@
 import asyncio
 import os
+import re
 import shutil
 from datetime import datetime
 
@@ -142,8 +143,28 @@ async def _copy_one(source: str, dest: str) -> str | None:
                 os.remove(dest)
         except OSError:
             pass
-        return str(e)
+        return _reason(e)
     return None
+
+
+def _reason(error: Exception) -> str:
+    # Short reason from the error itself, never the raw exception string:
+    # that embeds full filesystem paths, including folders with spaces or
+    # backslash separators that no path regex reliably strips.
+    if isinstance(error, OSError) and error.strerror:
+        return error.strerror
+    message = str(error)
+    if message and "/" not in message and "\\" not in message:
+        return message[:200]
+    return type(error).__name__
+
+
+def _entry(path: str, reason: str, kind: str) -> dict:
+    # File name and a short reason only, so full filesystem paths never
+    # reach the summary. Split on both separators: a Windows-style path
+    # has no "/" for os.path.basename to split on here.
+    name = re.split(r"[/\\]", path.rstrip("/\\"))[-1] if path else ""
+    return {"file": name, "error": reason[:200], "kind": kind}
 
 
 async def _find_sidecars(source: str) -> list[str]:
@@ -184,12 +205,13 @@ async def import_files(
     progress = ImportProgress(total=len(request.files), completed=0)
     sem = asyncio.Semaphore(PARALLEL_COPIES)
     completed = 0
+    succeeded = 0
     errors = []
     reserved: set = set()
     lock = asyncio.Lock()
 
     async def copy_task(i: int, source: str):
-        nonlocal completed
+        nonlocal completed, succeeded
         if cancel_event.is_set():
             return
 
@@ -230,15 +252,20 @@ async def import_files(
                         side_dest = os.path.splitext(dest)[0] + side_ext
                         side_err = await _copy_one(side, side_dest)
                         if side_err:
-                            errors.append({"file": side, "error": side_err})
+                            errors.append(_entry(side, side_err, "companion"))
                 except Exception as e:
-                    errors.append({"file": source, "error": f"sidecar lookup failed: {e}"})
+                    errors.append(
+                        _entry(source, f"sidecar lookup failed: {_reason(e)}", "companion")
+                    )
 
         async with lock:
             completed += 1
             if err:
-                errors.append({"file": source, "error": err})
+                errors.append(_entry(source, err, "media"))
+            else:
+                succeeded += 1
             progress.completed = completed
+            progress.succeeded = succeeded
             progress.current_file = filename
             progress.errors = list(errors)
             await progress_queue.put(progress.model_copy())
@@ -248,11 +275,14 @@ async def import_files(
 
     if cancel_event.is_set():
         progress.status = "cancelled"
-    elif errors:
+    elif any(e["kind"] == "media" for e in errors):
         progress.status = "completed_with_errors"
+    elif errors:
+        progress.status = "completed_with_warnings"
     else:
         progress.status = "completed"
     progress.completed = completed
+    progress.succeeded = succeeded
     progress.errors = errors
     log.info(
         "Import %s: %d/%d files, %d errors",
@@ -280,6 +310,8 @@ async def run_import_job(
                 total=len(request.files),
                 completed=0,
                 status="error",
-                errors=[{"file": request.output_dir, "error": str(e)}],
+                # Import-level failure, kept separate from a failed media
+                # row so the output folder is not shown as a failed file.
+                errors=[_entry("", _reason(e), "import")],
             )
         )

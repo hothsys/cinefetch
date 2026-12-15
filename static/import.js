@@ -30,6 +30,9 @@ async function startImport() {
   $("#progress-container").classList.remove("hidden");
   $("#progress-text").textContent = "Starting...";
   $("#progress-fill").style.width = "0%";
+  $("#progress-errors").replaceChildren();
+  $("#progress-errors").classList.add("hidden");
+  $("#progress-dismiss").classList.add("hidden");
 
   try {
     const resp = await fetch("/api/import", {
@@ -50,6 +53,7 @@ async function startImport() {
       if (
         p.status === "completed" ||
         p.status === "completed_with_errors" ||
+        p.status === "completed_with_warnings" ||
         p.status === "cancelled"
       ) {
         es.close();
@@ -80,22 +84,43 @@ function finishImport(progress) {
   $("#cancel-import-btn").classList.add("hidden");
   updateImportButton();
 
+  const entries = progress.errors || [];
+  const failed = entries.filter((e) => e.kind === "media");
+  const warnings = entries.filter((e) => e.kind === "companion");
+  const imported = progress.succeeded ?? Math.max(0, progress.completed - failed.length);
+  const parts = [`${imported.toLocaleString()} file${imported === 1 ? "" : "s"} imported`];
+  if (failed.length) parts.push(`${failed.length} failed`);
+  if (warnings.length) parts.push(`${warnings.length} companion warnings`);
+
   if (progress.status === "completed") {
-    $("#progress-text").textContent =
-      `Done! ${progress.completed.toLocaleString()} files imported.`;
+    $("#progress-text").textContent = `Done! ${parts.join(", ")}.`;
     $("#progress-fill").style.width = "100%";
-  } else if (progress.status === "completed_with_errors") {
-    $("#progress-text").textContent =
-      `${progress.completed.toLocaleString()} imported, ${progress.errors.length} errors.`;
+  } else if (
+    progress.status === "completed_with_errors" ||
+    progress.status === "completed_with_warnings"
+  ) {
+    $("#progress-text").textContent = `${parts.join(", ")}.`;
+    $("#progress-fill").style.width = "100%";
   } else if (progress.status === "cancelled") {
-    $("#progress-text").textContent = `Cancelled. ${progress.completed.toLocaleString()} imported.`;
+    $("#progress-text").textContent = `Cancelled. ${parts.join(", ")}.`;
   } else {
     $("#progress-text").textContent = "Import failed.";
   }
 
-  setTimeout(() => {
-    $("#progress-container").classList.add("hidden");
-  }, 5000);
+  const list = $("#progress-errors");
+  list.replaceChildren(
+    ...entries.map((e) => {
+      const li = document.createElement("li");
+      const label = e.kind === "companion" ? "Warning" : e.kind === "import" ? "Import" : "Failed";
+      li.textContent = e.file
+        ? `${label}: ${e.file}: ${e.error || "unknown error"}`
+        : `${label}: ${e.error || "unknown error"}`;
+      return li;
+    }),
+  );
+  list.classList.toggle("hidden", entries.length === 0);
+  // The result stays until dismissed or a new import replaces it.
+  $("#progress-dismiss").classList.remove("hidden");
   startCacheWarm(); // resume background warming now that the copy is done
   validateOutputDir(); // the output folder may have just been created
 }
@@ -239,3 +264,7 @@ function setOutputDir(path) {
   updateImportButton();
   validateOutputDir();
 }
+
+$("#progress-dismiss").addEventListener("click", () => {
+  $("#progress-container").classList.add("hidden");
+});
