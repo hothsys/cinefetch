@@ -93,20 +93,30 @@ def compute_filename(
     return name + ext
 
 
-def _resolve_collision(output_dir: str, filename: str, reserved: set) -> str:
+def _resolve_collision(
+    output_dir: str,
+    filename: str,
+    reserved: set,
+    companion_exts: tuple[str, ...] = (),
+) -> str:
     # A name is taken if it's already on disk OR already claimed by another
     # in-flight copy this run. The `reserved` set closes the race where two
     # parallel tasks would otherwise pick the same name and overwrite each other.
+    # The media name and its companion (sidecar) names are one unit: a stem
+    # only counts as free when the media name and every companion name on
+    # that stem are free, so an existing orphan sidecar (no matching media)
+    # or a second media file sharing the stem moves the whole pair to the
+    # next suffix instead of overwriting or splitting it.
     def taken(n: str) -> bool:
         return n in reserved or os.path.exists(os.path.join(output_dir, n))
 
-    if not taken(filename):
-        return filename
     base, ext = os.path.splitext(filename)
-    n = 1
-    while taken(f"{base}_{n}{ext}"):
+    stem = base
+    n = 0
+    while taken(stem + ext) or any(taken(stem + cext) for cext in companion_exts):
         n += 1
-    return f"{base}_{n}{ext}"
+        stem = f"{base}_{n}"
+    return stem + ext
 
 
 async def _afc_file_datetime(path: str) -> datetime | None:
@@ -233,9 +243,39 @@ async def import_files(
             date_override=date_override,
         )
 
+        # Find companions before reserving a name, so the media and sidecar
+        # names are reserved as one unit below. A lookup failure does not
+        # block the media import; it is reported as a companion warning
+        # after a successful media copy, as before.
+        sidecars: list[str] = []
+        sidecar_lookup_error = None
+        # Gated by the same semaphore as the copies: an ungated lookup per
+        # file would queue a folder listing (or AFC connection) for every
+        # selected file up front on a large import.
+        async with sem:
+            try:
+                # One destination per companion extension, and never the
+                # media file itself (importing a lone .XMP would otherwise
+                # pair it with itself). _find_sidecars already dedupes by
+                # extension; this keeps the unit reservation safe if that
+                # ever changes.
+                seen_exts = set()
+                for side in await _find_sidecars(source):
+                    side_ext = os.path.splitext(side)[1]
+                    if side == source or side_ext.lower() in seen_exts:
+                        continue
+                    seen_exts.add(side_ext.lower())
+                    sidecars.append(side)
+            except Exception as e:
+                sidecar_lookup_error = e
+
+        companion_exts = tuple(os.path.splitext(side)[1] for side in sidecars)
+
         async with lock:
-            filename = _resolve_collision(request.output_dir, filename, reserved)
+            filename = _resolve_collision(request.output_dir, filename, reserved, companion_exts)
+            stem = os.path.splitext(filename)[0]
             reserved.add(filename)
+            reserved.update(stem + cext for cext in companion_exts)
 
         dest = os.path.join(request.output_dir, filename)
 
@@ -245,18 +285,20 @@ async def import_files(
             err = await _copy_one(source, dest)
 
         if not err and not cancel_event.is_set():
-            async with sem:
-                try:
-                    for side in await _find_sidecars(source):
-                        side_ext = os.path.splitext(side)[1]
-                        side_dest = os.path.splitext(dest)[0] + side_ext
-                        side_err = await _copy_one(side, side_dest)
-                        if side_err:
-                            errors.append(_entry(side, side_err, "companion"))
-                except Exception as e:
-                    errors.append(
-                        _entry(source, f"sidecar lookup failed: {_reason(e)}", "companion")
+            if sidecar_lookup_error is not None:
+                errors.append(
+                    _entry(
+                        source,
+                        f"sidecar lookup failed: {_reason(sidecar_lookup_error)}",
+                        "companion",
                     )
+                )
+            async with sem:
+                for side, side_ext in zip(sidecars, companion_exts, strict=True):
+                    side_dest = os.path.join(request.output_dir, stem + side_ext)
+                    side_err = await _copy_one(side, side_dest)
+                    if side_err:
+                        errors.append(_entry(side, side_err, "companion"))
 
         async with lock:
             completed += 1

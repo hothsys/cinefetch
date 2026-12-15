@@ -23,6 +23,8 @@ Parallelism is tuned to saturate the transport; for iPhone that's the ~40 MB/s A
 
 Two files can legitimately share a name (e.g. `IMG_0001.JPG` exists in multiple DCIM folders). Names are reserved in a set under a lock as they're assigned, so parallel copies never pick the same destination; the second becomes `IMG_0001_1.JPG`, etc. This closes a race that would otherwise silently overwrite files.
 
+A media file and its sidecars (`.AAE`, `.THM`, `.XMP`) are reserved as one unit: a stem only counts as free when the media name and every sidecar name on that stem are free. An existing orphan sidecar with no matching media, or a second media file sharing the stem (`IMG_0001.JPG` and `IMG_0001.HEIC`), moves the whole new pair to the next suffix, so existing files are never overwritten and each imported media file keeps sidecars on its own stem.
+
 ## Renaming
 
 Use the **Custom pattern** builder in the UI, or pick a preset. Tokens:
