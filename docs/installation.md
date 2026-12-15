@@ -1,5 +1,7 @@
 # Installation: Applications Icon + Auto-Start at Login
 
+> **Source checkout only.** The install and uninstall scripts used in this guide (`scripts/install.sh` and `scripts/uninstall.sh`) are in the source checkout, not in the release ZIP. If you downloaded the release ZIP, run CineFetch from the unzipped folder with `./server.sh start` instead (see Quick Start in the README), or get a source checkout first if you want the Applications icon and start at login.
+
 This installs CineFetch system-wide on a Mac so that:
 
 - **`CineFetch.app` appears in `/Applications`** with its own icon, available to
@@ -38,7 +40,7 @@ folder access and the Finder folder picker.
 
 ## Quick install
 
-From the project directory:
+From the project directory of a source checkout (the release ZIP does not include `scripts/`):
 
 ```bash
 sudo ./scripts/install.sh
@@ -279,7 +281,7 @@ opt out of auto-start while the rest of the Mac keeps it.
 
 ## Updating to a newer version
 
-Re-run the installer from the updated project directory:
+Re-run the installer from the updated source checkout:
 
 ```bash
 sudo ./scripts/install.sh
@@ -302,7 +304,7 @@ APP_PORT="8080"
 
 `app/config.py` reads it for the backend, `scripts/_config.sh` sources it for
 the installers, and `scripts/launcher.sh` sources the copy inside the bundle.
-Change those lines and re-run the installer:
+Change those lines and re-run the installer from the source checkout:
 
 ```bash
 sudo ./scripts/uninstall.sh   # remove the old bundle and agent first

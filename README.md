@@ -12,15 +12,34 @@ CineFetch reads iPhones over USB and any mounted card, shows the library as a fa
 
 Requires Python 3.10+ and `ffmpeg` (for video thumbnails: `brew install ffmpeg`).
 
+First, pick the download that matches what you want to do:
+
+| | Release ZIP | Source checkout |
+| --- | --- | --- |
+| Run CineFetch from the folder you unzipped or cloned | Yes, with `./server.sh` | Yes, with `./server.sh` |
+| Applications folder icon and start at login | No: the install and uninstall scripts are not in the release ZIP | Yes: `sudo ./scripts/install.sh` (undo with `sudo ./scripts/uninstall.sh`) |
+
+### Release ZIP
+
+Unzip the release, then run CineFetch from that folder with `server.sh`. These are the supported commands:
+
 ```bash
-./server.sh start
+./server.sh start    # set up on first run, start in the background, open the browser
+./server.sh stop     # shut it down
+./server.sh restart  # stop, then start again
+./server.sh status   # show whether it is running
+./server.sh logs     # follow this run's log
 ```
 
-The first start creates `.venv` and installs the requirements into it (about a minute). Stop with `./server.sh stop`.
+The first start creates `.venv` and installs the requirements into it (about a minute).
 
 Your browser opens at **http://localhost:8080** (change the port with `APP_PORT` in `app.conf`). Connect an iPhone (unlocked and trusted) or insert a card, pick the volume and click **Scan**. Browse by year, select files, set an output folder, optionally choose a rename pattern, and click **Import**.
 
-To get CineFetch in your Applications folder and start it at login, run `sudo ./scripts/install.sh` (undo with `sudo ./scripts/uninstall.sh`). See [Installation](docs/installation.md) for the step-by-step version.
+### Source checkout
+
+A source checkout supports the same `./server.sh` commands as the release ZIP. It also includes the install and uninstall scripts, which are not in the release ZIP.
+
+To get CineFetch in your Applications folder and start it at login, run `sudo ./scripts/install.sh` from the source checkout (undo with `sudo ./scripts/uninstall.sh`). See [Installation](docs/installation.md) for the step-by-step version.
 
 ## Screenshots
 
