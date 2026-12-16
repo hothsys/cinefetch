@@ -1,5 +1,6 @@
 import asyncio
 import os
+import re
 from collections.abc import AsyncGenerator
 from contextlib import suppress
 
@@ -15,9 +16,18 @@ def is_afc_path(path: str) -> bool:
     return path.startswith(AFC_PREFIX)
 
 
+# Real device ids are hex, sometimes with one dash group (e.g. the 40-character
+# serial or the 25-character dashed form). Anything else - dots, slashes,
+# backslashes, empty - is a crafted path, not a device. The length cap just
+# keeps abuse bounded; the character set is what blocks traversal.
+_UDID_PATTERN = re.compile(r"[A-Za-z0-9-]{1,64}")
+
+
 def parse_afc_path(path: str) -> tuple[str, str]:
     rest = path[len(AFC_PREFIX) :]
     udid, _, device_path = rest.partition("/")
+    if not _UDID_PATTERN.fullmatch(udid):
+        raise ValueError(f"invalid AFC device id in path: {path!r}")
     return udid, "/" + device_path
 
 

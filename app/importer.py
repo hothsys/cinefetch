@@ -49,7 +49,8 @@ def compute_filename(
     ext = os.path.splitext(source_path)[1]
 
     if not pattern:
-        return os.path.basename(source_path)
+        base = os.path.basename(source_path)
+        return base if base not in ("", ".", "..") else "_"
 
     needs_date = "{date}" in pattern or "{datetime}" in pattern
 
@@ -89,6 +90,8 @@ def compute_filename(
     # Flatten path separators so a crafted pattern or prefix can never write
     # outside the output folder; the result is always a plain filename.
     name = name.replace("/", "_").replace("\\", "_")
+    if name in ("", ".", ".."):
+        name = "_"
 
     return name + ext
 
@@ -134,6 +137,19 @@ async def _afc_file_datetime(path: str) -> datetime | None:
         return info.get("st_mtime") or None
     except Exception:
         return None
+
+
+def _destination(output_dir: str, filename: str) -> str:
+    """Join an import name onto the output folder and prove the result is a
+    direct child of it. Filenames reach here already flattened by
+    compute_filename; this is the hard backstop so a regression there (or a
+    crafted sidecar extension) fails the file instead of writing outside the
+    chosen folder. Raises ValueError on escape."""
+    dest = os.path.join(output_dir, filename)
+    root = os.path.realpath(output_dir)
+    if os.path.dirname(os.path.realpath(dest)) != root:
+        raise ValueError(f"import destination escapes the output folder: {filename!r}")
+    return dest
 
 
 async def _copy_one(source: str, dest: str) -> str | None:
@@ -277,12 +293,15 @@ async def import_files(
             reserved.add(filename)
             reserved.update(stem + cext for cext in companion_exts)
 
-        dest = os.path.join(request.output_dir, filename)
-
-        async with sem:
-            if cancel_event.is_set():
-                return
-            err = await _copy_one(source, dest)
+        try:
+            dest = _destination(request.output_dir, filename)
+        except ValueError as e:
+            err = str(e)
+        else:
+            async with sem:
+                if cancel_event.is_set():
+                    return
+                err = await _copy_one(source, dest)
 
         if not err and not cancel_event.is_set():
             if sidecar_lookup_error is not None:
@@ -295,8 +314,12 @@ async def import_files(
                 )
             async with sem:
                 for side, side_ext in zip(sidecars, companion_exts, strict=True):
-                    side_dest = os.path.join(request.output_dir, stem + side_ext)
-                    side_err = await _copy_one(side, side_dest)
+                    try:
+                        side_dest = _destination(request.output_dir, stem + side_ext)
+                    except ValueError as e:
+                        side_err = str(e)
+                    else:
+                        side_err = await _copy_one(side, side_dest)
                     if side_err:
                         errors.append(_entry(side, side_err, "companion"))
 
