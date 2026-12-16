@@ -116,7 +116,10 @@ async def api_volumes_stream():
 @app.get("/api/scan")
 async def api_scan(volume: str = Query(...)):
     if is_afc_path(volume):
-        udid, _ = parse_afc_path(volume)
+        try:
+            udid, _ = parse_afc_path(volume)
+        except ValueError:
+            return Response(status_code=400, content="Invalid volume path")
         scanner = scan_ios_device(udid)
     elif os.path.isdir(volume):
         scanner = scan_volume(volume)
@@ -145,7 +148,10 @@ async def api_trashed(volume: str = Query(...)):
     changed. The frontend calls this after a scan to prune deleted photos."""
     if not is_afc_path(volume):
         return {"trashed": []}
-    udid, _ = parse_afc_path(volume)
+    try:
+        udid, _ = parse_afc_path(volume)
+    except ValueError:
+        return {"trashed": []}
     from app.ios_device import get_trashed_set, make_afc_path
 
     try:
@@ -162,7 +168,10 @@ async def api_subtypes(volume: str = Query(...)):
     so a Live Photo's still and paired .MOV both resolve to the same label."""
     if not is_afc_path(volume):
         return {"subtypes": {}}
-    udid, _ = parse_afc_path(volume)
+    try:
+        udid, _ = parse_afc_path(volume)
+    except ValueError:
+        return {"subtypes": {}}
     from app.ios_device import get_subtype_map, make_afc_path
 
     try:
