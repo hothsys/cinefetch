@@ -1,7 +1,10 @@
 import asyncio
+import hashlib
 import os
 import re
 import shutil
+import unicodedata
+from contextlib import contextmanager
 from datetime import datetime
 
 from app import logger
@@ -111,7 +114,7 @@ def _resolve_collision(
     # or a second media file sharing the stem moves the whole pair to the
     # next suffix instead of overwriting or splitting it.
     def taken(n: str) -> bool:
-        return n in reserved or os.path.exists(os.path.join(output_dir, n))
+        return n in reserved or os.path.lexists(os.path.join(output_dir, n))
 
     base, ext = os.path.splitext(filename)
     stem = base
@@ -120,6 +123,37 @@ def _resolve_collision(
         n += 1
         stem = f"{base}_{n}"
     return stem + ext
+
+
+@contextmanager
+def _reserve_import_name(output_dir: str, filename: str, companion_exts: tuple[str, ...]):
+    """Claim one stem across jobs and processes until its copy finishes."""
+    busy = set()
+    while True:
+        candidate = _resolve_collision(output_dir, filename, busy, companion_exts)
+        stem = os.path.splitext(candidate)[0]
+        # Treat case and Unicode aliases as the same claim, even on disks
+        # that normalize names. Hashing also keeps long names within limits.
+        key = unicodedata.normalize("NFC", stem.casefold())
+        digest = hashlib.sha256(os.fsencode(key)).hexdigest()
+        claim = os.path.join(output_dir, f".cinefetch-import-{digest}.lock")
+        try:
+            os.mkdir(claim)
+        except FileExistsError:
+            busy.add(candidate)
+            continue
+        try:
+            # Another job can complete and release its claim between name
+            # selection and mkdir. Check the destination again under the claim.
+            if _resolve_collision(output_dir, candidate, set(), companion_exts) == candidate:
+                yield candidate
+                return
+            busy.add(candidate)
+        finally:
+            try:
+                os.rmdir(claim)
+            except OSError as error:
+                log.warning("Could not release import name reservation: %s", _reason(error))
 
 
 async def _afc_file_datetime(path: str) -> datetime | None:
@@ -233,7 +267,6 @@ async def import_files(
     completed = 0
     succeeded = 0
     errors = []
-    reserved: set = set()
     lock = asyncio.Lock()
 
     async def copy_task(i: int, source: str):
@@ -287,41 +320,36 @@ async def import_files(
 
         companion_exts = tuple(os.path.splitext(side)[1] for side in sidecars)
 
-        async with lock:
-            filename = _resolve_collision(request.output_dir, filename, reserved, companion_exts)
-            stem = os.path.splitext(filename)[0]
-            reserved.add(filename)
-            reserved.update(stem + cext for cext in companion_exts)
-
         try:
-            dest = _destination(request.output_dir, filename)
-        except ValueError as e:
-            err = str(e)
-        else:
-            async with sem:
-                if cancel_event.is_set():
-                    return
-                err = await _copy_one(source, dest)
+            with _reserve_import_name(request.output_dir, filename, companion_exts) as filename:
+                stem = os.path.splitext(filename)[0]
+                dest = _destination(request.output_dir, filename)
+                async with sem:
+                    if cancel_event.is_set():
+                        return
+                    err = await _copy_one(source, dest)
 
-        if not err and not cancel_event.is_set():
-            if sidecar_lookup_error is not None:
-                errors.append(
-                    _entry(
-                        source,
-                        f"sidecar lookup failed: {_reason(sidecar_lookup_error)}",
-                        "companion",
-                    )
-                )
-            async with sem:
-                for side, side_ext in zip(sidecars, companion_exts, strict=True):
-                    try:
-                        side_dest = _destination(request.output_dir, stem + side_ext)
-                    except ValueError as e:
-                        side_err = str(e)
-                    else:
-                        side_err = await _copy_one(side, side_dest)
-                    if side_err:
-                        errors.append(_entry(side, side_err, "companion"))
+                if not err and not cancel_event.is_set():
+                    if sidecar_lookup_error is not None:
+                        errors.append(
+                            _entry(
+                                source,
+                                f"sidecar lookup failed: {_reason(sidecar_lookup_error)}",
+                                "companion",
+                            )
+                        )
+                    async with sem:
+                        for side, side_ext in zip(sidecars, companion_exts, strict=True):
+                            try:
+                                side_dest = _destination(request.output_dir, stem + side_ext)
+                            except ValueError as e:
+                                side_err = str(e)
+                            else:
+                                side_err = await _copy_one(side, side_dest)
+                            if side_err:
+                                errors.append(_entry(side, side_err, "companion"))
+        except (OSError, ValueError) as e:
+            err = _reason(e)
 
         async with lock:
             completed += 1
