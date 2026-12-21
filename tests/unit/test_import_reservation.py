@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from app import importer
 from app.models import ImportRequest
 
@@ -85,6 +87,29 @@ def test_two_processes_keep_both_photos_and_sidecars(tmp_path):
         assert path.with_suffix(".XMP").read_bytes() == b"meta-" + path.read_bytes()
     assert {(output / name).read_bytes() for name in media} == {b"first", b"second"}
     assert len(os.listdir(output)) == 4
+
+
+def test_collision_lookup_rejects_non_leaf_names(tmp_path):
+    with pytest.raises(ValueError, match="single filename"):
+        importer._resolve_collision(str(tmp_path), "subfolder/photo.JPG", set())
+
+
+def test_dangling_destination_symlink_occupies_its_name(tmp_path):
+    output = tmp_path / "output"
+    output.mkdir()
+    target = tmp_path / "missing.JPG"
+    link = output / "photo.JPG"
+    link.symlink_to(target)
+    source = tmp_path / "photo.JPG"
+    source.write_bytes(b"photo")
+    request = ImportRequest(files=[str(source)], output_dir=str(output))
+
+    async def run():
+        return await importer.import_files(request, asyncio.Queue(), asyncio.Event())
+
+    assert asyncio.run(run()).succeeded == 1
+    assert link.is_symlink() and not target.exists()
+    assert (output / "photo_1.JPG").read_bytes() == b"photo"
 
 
 def test_failed_copy_releases_the_original_name(tmp_path, monkeypatch):

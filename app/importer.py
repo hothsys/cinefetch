@@ -113,16 +113,38 @@ def _resolve_collision(
     # that stem are free, so an existing orphan sidecar (no matching media)
     # or a second media file sharing the stem moves the whole pair to the
     # next suffix instead of overwriting or splitting it.
-    def taken(n: str) -> bool:
-        return n in reserved or os.path.lexists(os.path.join(output_dir, n))
+    # Look up only a single child in the chosen directory. A dangling symlink
+    # still occupies the name, but neither it nor leaf components are followed.
+    try:
+        directory = os.open(output_dir, os.O_RDONLY | os.O_DIRECTORY)
+    except FileNotFoundError:
+        directory = None
 
-    base, ext = os.path.splitext(filename)
-    stem = base
-    n = 0
-    while taken(stem + ext) or any(taken(stem + cext) for cext in companion_exts):
-        n += 1
-        stem = f"{base}_{n}"
-    return stem + ext
+    def taken(name: str) -> bool:
+        leaf = os.path.basename(name)
+        if not leaf or leaf != name or leaf in (".", ".."):
+            raise ValueError("import name must be a single filename")
+        if leaf in reserved:
+            return True
+        if directory is None:
+            return False
+        try:
+            os.stat(leaf, dir_fd=directory, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        return True
+
+    try:
+        base, ext = os.path.splitext(filename)
+        stem = base
+        suffix = 0
+        while taken(stem + ext) or any(taken(stem + cext) for cext in companion_exts):
+            suffix += 1
+            stem = f"{base}_{suffix}"
+        return stem + ext
+    finally:
+        if directory is not None:
+            os.close(directory)
 
 
 @contextmanager
