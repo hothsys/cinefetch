@@ -25,8 +25,8 @@ def open_browser():
 
 
 if __name__ == "__main__":
-    if sys.version_info < (3, 10):  # noqa: UP036 - friendly error, not dead code
-        print("Python 3.10+ is required")
+    if sys.version_info < (3, 11):  # friendly error, not dead code
+        print("Python 3.11+ is required")
         sys.exit(1)
 
     parser = argparse.ArgumentParser(description=config.NAME)

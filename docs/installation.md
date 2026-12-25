@@ -31,7 +31,7 @@ folder access and the Finder folder picker.
 ## Requirements
 
 - macOS 12 or later.
-- Python 3.10+ (`python3 --version`). If you don't have it: `brew install python@3.12`.
+- Python 3.11+ (`python3 --version`). If you don't have it: `brew install python@3.12`.
 - `ffmpeg`, for video thumbnails: `brew install ffmpeg`. Optional; without it,
   videos show a placeholder and everything else works.
 - An administrator account (the install writes to `/Applications` and `/Library`).
