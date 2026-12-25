@@ -28,8 +28,11 @@ def _installer_mounts(entries: list[os.DirEntry]) -> set[str]:
         return set()
     try:
         key = tuple(sorted((e.name, e.stat().st_dev) for e in entries))
-        if _image_cache and _image_cache[0] == key:
-            return _image_cache[1]
+    except OSError:
+        return set()
+    if _image_cache and _image_cache[0] == key:
+        return _image_cache[1]
+    try:
         out = subprocess.run(
             ["/usr/bin/hdiutil", "info", "-plist"], capture_output=True, check=True, timeout=5
         ).stdout
@@ -41,8 +44,9 @@ def _installer_mounts(entries: list[os.DirEntry]) -> set[str]:
             if entity.get("mount-point")
         }
     except Exception:
-        # Showing an installer volume is better than losing the whole list.
-        return set()
+        # Showing an installer volume is better than losing the whole list. The
+        # empty answer is cached too, so a slow hdiutil is not retried every poll.
+        mounts = set()
     _image_cache = (key, mounts)
     return mounts
 

@@ -68,8 +68,14 @@ def test_hides_read_only_disk_images_only(mounts, monkeypatch):
     [FileNotFoundError(), subprocess.TimeoutExpired("hdiutil", 5), b"not a plist"],
 )
 def test_lists_everything_when_hdiutil_fails(mounts, monkeypatch, failure):
-    hdiutil(monkeypatch, failure)
+    calls = hdiutil(monkeypatch, failure)
     assert listed() == NAMES
+    assert listed() == NAMES
+    assert len(calls) == 1
+    # A mount change asks again.
+    (mounts / "New Card").mkdir()
+    listed()
+    assert len(calls) == 2
 
 
 def test_does_not_call_hdiutil_off_macos(mounts, monkeypatch):
