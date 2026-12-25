@@ -4,7 +4,7 @@ CineFetch is a local web app: a Python/FastAPI backend that serves both the API 
 
 ## Stack
 
-- **Backend**: Python 3.10+, [FastAPI](https://fastapi.tiangolo.com/) + Uvicorn, on `localhost:8080` (`APP_PORT` in `app.conf`).
+- **Backend**: Python 3.11+, [FastAPI](https://fastapi.tiangolo.com/) + Uvicorn, on `localhost:8080` (`APP_PORT` in `app.conf`).
 - **Frontend**: plain HTML / CSS / JS (`static/`), Josefin Sans font.
 - **Imaging**: Pillow + pillow-heif (JPEG/PNG/HEIC/TIFF), rawpy/LibRaw (RAW), ffmpeg (video frames).
 - **iOS access**: [pymobiledevice3](https://github.com/doronz88/pymobiledevice3) over usbmux/AFC.

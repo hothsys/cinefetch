@@ -10,7 +10,7 @@ CineFetch reads iPhones over USB and any mounted card, shows the library as a fa
 
 ## Quick Start
 
-Requires Python 3.10+ and `ffmpeg` (for video thumbnails: `brew install ffmpeg`).
+Requires Python 3.11+ and `ffmpeg` (for video thumbnails: `brew install ffmpeg`).
 
 First, pick the download that matches what you want to do:
 

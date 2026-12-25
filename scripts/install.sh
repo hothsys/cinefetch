@@ -33,9 +33,9 @@ TARGET_UID="${SUDO_UID:-}"
 PYTHON="$(command -v python3 || true)"
 [[ -n "$PYTHON" ]] || fail "python3 not found. Install it (e.g. 'brew install python@3.12') and retry."
 
-"$PYTHON" - <<'PY' || fail "Python 3.10+ is required."
+"$PYTHON" - <<'PY' || fail "Python 3.11+ is required."
 import sys
-sys.exit(0 if sys.version_info >= (3, 10) else 1)
+sys.exit(0 if sys.version_info >= (3, 11) else 1)
 PY
 
 command -v ffmpeg >/dev/null 2>&1 || \
