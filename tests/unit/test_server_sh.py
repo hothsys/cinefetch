@@ -20,7 +20,7 @@ case "$1" in
       esac ;;
   -m) mkdir -p "$3/bin"
       [[ -e "$3/bin/python" ]] || cp "$0" "$3/bin/python"
-      printf '#!/bin/bash\\n%s\\n' 'exit ${{PIP_STATUS:-0}}' > "$3/bin/pip"
+      printf '#!/bin/bash\\n%s\\n' 'echo . >> "$STATE/pips"; exit ${{PIP_STATUS:-0}}' > "$3/bin/pip"
       chmod +x "$3/bin/pip" ;;
   -u) echo "$VERSION" > "$STATE/ran"; touch "$STATE/listening"; exec sleep 2 ;;
 esac
@@ -170,3 +170,15 @@ def test_good_venv_survives_an_older_system_python(box):
     result = box.start()
     assert result.returncode == 0, result.stderr
     assert box.ran == "3.12"
+
+
+def test_new_requirements_install_into_a_good_venv(box):
+    box.python("3.12")
+    assert box.start().returncode == 0
+    box.python("3.9")
+    later = (box.app / ".venv" / ".installed").stat().st_mtime + 10
+    os.utime(box.app / "requirements.txt", (later, later))
+    result = box.start()
+    assert result.returncode == 0, result.stderr
+    assert box.ran == "3.12"
+    assert len((box.state / "pips").read_text().split()) == 2

@@ -124,20 +124,23 @@ ensure_venv() {
   grep -q -v -E '^\s*(#|$)' "$req" || return 0
   local have=""
   [[ -x "$venv/bin/python" ]] && have="$(python_version "$venv/bin/python" || true)"
-  if ! new_enough "$have" || [[ ! -f "$venv/.installed" || "$req" -nt "$venv/.installed" ]]; then
+  if ! new_enough "$have" || [[ ! -f "$venv/.installed" ]]; then
     local want
     want="$(python_version python3 || true)"
     require_python "$want" || return 1
     echo "Setting up .venv and installing dependencies (first run can take a minute)..."
-    # Start over after a failed install or a Python change: venv keeps the old
-    # interpreter link otherwise, and pip would install into a different Python.
-    if [[ ! -f "$venv/.installed" || "$have" != "$want" ]]; then
-      rm -rf "$venv"
-    fi
+    # Always start over: venv keeps an existing interpreter link, so pip would
+    # install into a different Python than the one that runs the app.
+    rm -rf "$venv"
     python3 -m venv "$venv"
-    "$venv/bin/pip" install -r "$req"
-    touch "$venv/.installed"
+  elif [[ "$req" -nt "$venv/.installed" ]]; then
+    # A good .venv updates itself, whatever python3 on the system is now.
+    echo "Installing updated dependencies..."
+  else
+    return 0
   fi
+  "$venv/bin/pip" install -r "$req"
+  touch "$venv/.installed"
 }
 
 
