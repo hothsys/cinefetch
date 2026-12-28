@@ -246,11 +246,20 @@ def _destination(output_dir: str, filename: str) -> str:
     return dest
 
 
+async def _copy_verified(source: str, dest: str):
+    from app.ios_device import copy_ios_file, is_afc_path
+
+    if is_afc_path(source):
+        await copy_ios_file(source, dest)  # verifies size, raises on mismatch
+    else:
+        await asyncio.to_thread(shutil.copy2, source, dest)
+        if os.path.getsize(source) != os.path.getsize(dest):
+            raise OSError("size mismatch after copy")
+
+
 async def _copy_one(source: str, dest: str) -> str | None:
     """Copy to a hidden temporary name beside dest and rename once complete, so
     a file under its final name is never half written, even if the app stops."""
-    from app.ios_device import copy_ios_file, is_afc_path
-
     partial = None
     try:
         # Both names must be direct children of the destination folder
@@ -260,12 +269,7 @@ async def _copy_one(source: str, dest: str) -> str | None:
         if not final.startswith(root) or not temp.startswith(root):
             raise ValueError("import destination escapes the output folder")
         partial = temp
-        if is_afc_path(source):
-            await copy_ios_file(source, partial)  # verifies size, raises on mismatch
-        else:
-            await asyncio.to_thread(shutil.copy2, source, partial)
-            if os.path.getsize(source) != os.path.getsize(partial):
-                raise OSError("size mismatch after copy")
+        await _copy_verified(source, partial)
         if os.path.lexists(final):
             raise FileExistsError(errno.EEXIST, "a file with this name appeared during the copy")
         os.rename(partial, final)
