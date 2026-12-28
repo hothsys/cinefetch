@@ -124,8 +124,9 @@ def test_query_photo_db_cleans_up_and_uses_wal(live_db, monkeypatch, tmp_path):
     assert seen_dirs and not os.path.exists(seen_dirs[0])
 
 
-def test_failed_check_raises_and_is_not_cached(monkeypatch, tmp_path):
-    from app import afc_pool, main
+def _unplug_phone(monkeypatch):
+    """Make the Photos database unreachable; returns what would have been saved."""
+    from app import afc_pool
 
     class _Broken:
         async def __aenter__(self):
@@ -142,10 +143,26 @@ def test_failed_check_raises_and_is_not_cached(monkeypatch, tmp_path):
     monkeypatch.setattr(ios_device, "_db_signature", signature)
     monkeypatch.setattr(ios_device, "_load_trashed_from_disk", lambda _udid: None)
     monkeypatch.setattr(ios_device, "_persist_trashed", lambda *args: saved.append(args))
+    return saved
+
+
+def test_failed_check_raises_and_is_not_cached(monkeypatch):
+    saved = _unplug_phone(monkeypatch)
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(ios_device.get_trashed_set("abc-123"))
+
+    assert not saved
+    assert "abc-123" not in ios_device._trashed_cache
+    assert "abc-123" not in ios_device._trashed_sig
+
+
+def test_failed_check_answers_502(monkeypatch):
+    pytest.importorskip("fastapi")  # server dependency, absent in the unit CI job
+    from app import main
+
+    _unplug_phone(monkeypatch)
 
     response = asyncio.run(main.api_trashed("afc://abc-123/DCIM"))
 
     assert response.status_code == 502
-    assert not saved
-    assert "abc-123" not in ios_device._trashed_cache
-    assert "abc-123" not in ios_device._trashed_sig
