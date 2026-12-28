@@ -246,18 +246,28 @@ def _destination(output_dir: str, filename: str) -> str:
     return dest
 
 
-async def _copy_verified(source: str, dest: str):
+async def _copy_one(source: str, dest: str) -> str | None:
     from app.ios_device import copy_ios_file, is_afc_path
 
-    if is_afc_path(source):
-        await copy_ios_file(source, dest)  # verifies size, raises on mismatch
-    else:
-        await asyncio.to_thread(shutil.copy2, source, dest)
-        if os.path.getsize(source) != os.path.getsize(dest):
-            raise OSError("size mismatch after copy")
+    try:
+        if is_afc_path(source):
+            await copy_ios_file(source, dest)  # verifies size, raises on mismatch
+        else:
+            await asyncio.to_thread(shutil.copy2, source, dest)
+            if os.path.getsize(source) != os.path.getsize(dest):
+                raise OSError("size mismatch after copy")
+    except Exception as e:
+        # Never leave a partial/corrupt file behind.
+        try:
+            if os.path.exists(dest):
+                os.remove(dest)
+        except OSError:
+            pass
+        return _reason(e)
+    return None
 
 
-async def _copy_one(source: str, dest: str) -> str | None:
+async def _copy_complete(source: str, dest: str) -> str | None:
     """Copy to a hidden temporary name beside dest and rename once complete, so
     a file under its final name is never half written, even if the app stops."""
     partial = None
@@ -269,7 +279,9 @@ async def _copy_one(source: str, dest: str) -> str | None:
         if not final.startswith(root) or not temp.startswith(root):
             raise ValueError("import destination escapes the output folder")
         partial = temp
-        await _copy_verified(source, partial)
+        error = await _copy_one(source, partial)
+        if error:
+            return error
         if os.path.lexists(final):
             raise FileExistsError(errno.EEXIST, "a file with this name appeared during the copy")
         os.rename(partial, final)
@@ -403,7 +415,7 @@ async def import_files(
                 async with sem:
                     if cancel_event.is_set():
                         return
-                    err = await _copy_one(source, dest)
+                    err = await _copy_complete(source, dest)
 
                 if not err and not cancel_event.is_set():
                     if sidecar_lookup_error is not None:
@@ -421,7 +433,7 @@ async def import_files(
                             except ValueError as e:
                                 side_err = str(e)
                             else:
-                                side_err = await _copy_one(side, side_dest)
+                                side_err = await _copy_complete(side, side_dest)
                             if side_err:
                                 errors.append(_entry(side, side_err, "companion"))
         except (OSError, ValueError) as e:
