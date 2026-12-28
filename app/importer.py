@@ -1,10 +1,13 @@
 import asyncio
+import errno
+import fcntl
 import hashlib
 import os
 import re
 import shutil
+import tempfile
 import unicodedata
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime
 
 from app import logger
@@ -147,6 +150,49 @@ def _resolve_collision(
             os.close(directory)
 
 
+# Filesystems without flock (some network shares) answer with one of these
+_NO_FLOCK = {errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOLCK, errno.ENOSYS}
+
+
+@contextmanager
+def _claim(path: str):
+    """Hold a claim file, yielding False if someone else holds it. The lock goes
+    away with the process, so a stopped import never keeps a name taken."""
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    held = False
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # The holder removes the file on release; a lock on a removed
+            # file claims nothing.
+            held = os.path.samestat(os.fstat(fd), os.stat(path))
+        except (BlockingIOError, FileNotFoundError):
+            pass
+        except OSError as error:
+            if error.errno not in _NO_FLOCK:
+                raise
+            # No locks here: an exclusive directory still separates live jobs
+            try:
+                os.mkdir(path + ".dir")
+            except FileExistsError:
+                pass
+            else:
+                try:
+                    yield True
+                finally:
+                    os.rmdir(path + ".dir")
+                    os.remove(path)
+                return
+        yield held
+    finally:
+        if held:
+            try:
+                os.remove(path)
+            except OSError as error:
+                log.warning("Could not release import name reservation: %s", _reason(error))
+        os.close(fd)
+
+
 @contextmanager
 def _reserve_import_name(output_dir: str, filename: str, companion_exts: tuple[str, ...]):
     """Claim one stem across jobs and processes until its copy finishes."""
@@ -158,24 +204,16 @@ def _reserve_import_name(output_dir: str, filename: str, companion_exts: tuple[s
         # that normalize names. Hashing also keeps long names within limits.
         key = unicodedata.normalize("NFC", stem.casefold())
         digest = hashlib.sha256(os.fsencode(key)).hexdigest()
-        claim = os.path.join(output_dir, f".cinefetch-import-{digest}.lock")
-        try:
-            os.mkdir(claim)
-        except FileExistsError:
-            busy.add(candidate)
-            continue
-        try:
+        claim = os.path.join(output_dir, f".cinefetch-claim-{digest}")
+        with _claim(claim) as held:
             # Another job can complete and release its claim between name
-            # selection and mkdir. Check the destination again under the claim.
-            if _resolve_collision(output_dir, candidate, set(), companion_exts) == candidate:
+            # selection and locking. Check the destination again under the claim.
+            if held and (
+                _resolve_collision(output_dir, candidate, set(), companion_exts) == candidate
+            ):
                 yield candidate
                 return
             busy.add(candidate)
-        finally:
-            try:
-                os.rmdir(claim)
-            except OSError as error:
-                log.warning("Could not release import name reservation: %s", _reason(error))
 
 
 async def _afc_file_datetime(path: str) -> datetime | None:
@@ -209,23 +247,36 @@ def _destination(output_dir: str, filename: str) -> str:
 
 
 async def _copy_one(source: str, dest: str) -> str | None:
+    """Copy to a hidden temporary name beside dest and rename once complete, so
+    a file under its final name is never half written, even if the app stops."""
     from app.ios_device import copy_ios_file, is_afc_path
 
+    partial = None
     try:
+        fd, partial = tempfile.mkstemp(
+            dir=os.path.dirname(dest), prefix=".cinefetch-partial-", suffix=".tmp"
+        )
+        os.close(fd)
         if is_afc_path(source):
-            await copy_ios_file(source, dest)  # verifies size, raises on mismatch
+            # mkstemp files are private; give the copy the usual permissions
+            umask = os.umask(0)
+            os.umask(umask)
+            os.chmod(partial, 0o666 & ~umask)
+            await copy_ios_file(source, partial)  # verifies size, raises on mismatch
         else:
-            await asyncio.to_thread(shutil.copy2, source, dest)
-            if os.path.getsize(source) != os.path.getsize(dest):
+            await asyncio.to_thread(shutil.copy2, source, partial)
+            if os.path.getsize(source) != os.path.getsize(partial):
                 raise OSError("size mismatch after copy")
+        if os.path.lexists(dest):
+            raise FileExistsError(errno.EEXIST, "a file with this name appeared during the copy")
+        os.rename(partial, dest)
     except Exception as e:
-        # Never leave a partial/corrupt file behind.
-        try:
-            if os.path.exists(dest):
-                os.remove(dest)
-        except OSError:
-            pass
         return _reason(e)
+    finally:
+        # Gone already after a successful rename; also covers cancellation
+        if partial is not None:
+            with suppress(OSError):
+                os.remove(partial)
     return None
 
 
