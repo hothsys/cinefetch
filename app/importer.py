@@ -5,8 +5,8 @@ import hashlib
 import os
 import re
 import shutil
-import tempfile
 import unicodedata
+import uuid
 from contextlib import contextmanager, suppress
 from datetime import datetime
 
@@ -253,23 +253,22 @@ async def _copy_one(source: str, dest: str) -> str | None:
 
     partial = None
     try:
-        fd, partial = tempfile.mkstemp(
-            dir=os.path.dirname(dest), prefix=".cinefetch-partial-", suffix=".tmp"
-        )
-        os.close(fd)
+        # Both names must be direct children of the destination folder
+        root = os.path.join(os.path.realpath(os.path.dirname(dest)), "")
+        final = os.path.normpath(os.path.join(root, os.path.basename(dest)))
+        temp = os.path.normpath(os.path.join(root, f".cinefetch-partial-{uuid.uuid4().hex}.tmp"))
+        if not final.startswith(root) or not temp.startswith(root):
+            raise ValueError("import destination escapes the output folder")
+        partial = temp
         if is_afc_path(source):
-            # mkstemp files are private; give the copy the usual permissions
-            umask = os.umask(0)
-            os.umask(umask)
-            os.chmod(partial, 0o666 & ~umask)
             await copy_ios_file(source, partial)  # verifies size, raises on mismatch
         else:
             await asyncio.to_thread(shutil.copy2, source, partial)
             if os.path.getsize(source) != os.path.getsize(partial):
                 raise OSError("size mismatch after copy")
-        if os.path.lexists(dest):
+        if os.path.lexists(final):
             raise FileExistsError(errno.EEXIST, "a file with this name appeared during the copy")
-        os.rename(partial, dest)
+        os.rename(partial, final)
     except Exception as e:
         return _reason(e)
     finally:
