@@ -137,3 +137,17 @@ test("import result summary stays until dismissed", async ({ page }) => {
   await page.locator("#progress-dismiss").click();
   await expect(page.locator("#progress-container")).toBeHidden();
 });
+
+test("a failed deleted-photo check warns and prunes nothing", async ({ page }) => {
+  await page.route("**/api/trashed**", (route) => route.fulfill({ status: 502, json: {} }));
+  await page.goto("/");
+  const select = page.locator("#volume-select");
+  await expect(select.locator("option", { hasText: fake.VOLUME_NAME })).toHaveCount(1);
+  await select.selectOption(fake.VOLUME_PATH);
+  await page.locator("#scan-btn").click();
+  const status = page.locator("#scan-status");
+  await expect(status).toContainText("could not check for deleted photos");
+  await expect(status).toContainText(`${fake.IMAGE_COUNT} files found`);
+  await expect(status).toHaveClass(/scan-warning/);
+  await expect(page.locator(".cell").first()).toBeVisible();
+});

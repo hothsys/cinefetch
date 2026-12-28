@@ -6,7 +6,7 @@ import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Query, Request, Response
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 
@@ -165,7 +165,8 @@ async def api_trashed(volume: str = Query(...)):
     try:
         paths = await get_trashed_set(udid)
     except Exception:
-        return {"trashed": []}
+        log.warning("Deleted-photo check failed", exc_info=True)
+        return JSONResponse({"error": "Could not check for deleted photos"}, status_code=502)
     return {"trashed": [make_afc_path(udid, p) for p in paths]}
 
 

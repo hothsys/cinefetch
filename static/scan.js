@@ -122,6 +122,7 @@ async function scanVolume() {
 async function pruneTrashed(volume) {
   try {
     const resp = await fetch(`/api/trashed?volume=${encodeURIComponent(volume)}`);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const { trashed } = await resp.json();
     if (!trashed || !trashed.length) return;
     const trashedSet = new Set(trashed);
@@ -136,7 +137,12 @@ async function pruneTrashed(volume) {
     renderFullGrid();
     updateToolbar();
   } catch {
-    // best-effort; leave the grid as-is on failure
+    // Nothing is pruned: the deleted set is unknown, so say so. A newer scan
+    // owns the status line.
+    if (state.scanning || $("#volume-select").value !== volume) return;
+    $("#scan-status").classList.add("scan-warning");
+    $("#scan-status").textContent +=
+      ". Warning: could not check for deleted photos, so some shown may be deleted";
   }
 }
 

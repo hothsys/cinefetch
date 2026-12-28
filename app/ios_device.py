@@ -207,7 +207,9 @@ async def get_subtype_map(udid: str) -> dict[str, str]:
     the device's current photo library. Piggybacks on get_trashed_set's
     refresh so Photos.sqlite is downloaded once per change, not once per
     feature that needs it."""
-    await get_trashed_set(udid)
+    # Badges are optional: keep the last known labels if the refresh fails
+    with suppress(Exception):
+        await get_trashed_set(udid)
     return _subtype_cache.get(udid, {})
 
 
@@ -352,25 +354,24 @@ def _read_photo_db(db_path: str) -> tuple[set[str], dict[str, str]]:
 
 
 async def _query_photo_db(udid: str) -> tuple[set[str], dict[str, str]]:
+    """Raises when the check could not be made, so a failure is never cached
+    or mistaken for "nothing was deleted"."""
     import tempfile
 
     from app.afc_pool import pooled_afc
 
-    try:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            try:
-                async with pooled_afc(udid, "photo-db download") as afc:
-                    db_path = await _download_photo_db(afc, tmp_dir)
-            except asyncio.TimeoutError:
-                # A hung copy wedged its connection (pooled_afc discarded it).
-                # Retry once without the WAL on a fresh connection: the
-                # checkpointed view beats none, and the next scan tries the
-                # WAL again.
-                async with pooled_afc(udid, "photo-db download") as afc:
-                    db_path = await _download_photo_db(afc, tmp_dir, with_wal=False)
-            return _read_photo_db(db_path)
-    except Exception:
-        return _trashed_cache.get(udid, set()), _subtype_cache.get(udid, {})
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        try:
+            async with pooled_afc(udid, "photo-db download") as afc:
+                db_path = await _download_photo_db(afc, tmp_dir)
+        except asyncio.TimeoutError:
+            # A hung copy wedged its connection (pooled_afc discarded it).
+            # Retry once without the WAL on a fresh connection: the
+            # checkpointed view beats none, and the next scan tries the
+            # WAL again.
+            async with pooled_afc(udid, "photo-db download") as afc:
+                db_path = await _download_photo_db(afc, tmp_dir, with_wal=False)
+        return _read_photo_db(db_path)
 
 
 def _persist_trashed(udid: str, paths: set[str], subtypes: dict[str, str], sig: str) -> None:

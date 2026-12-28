@@ -122,3 +122,30 @@ def test_query_photo_db_cleans_up_and_uses_wal(live_db, monkeypatch, tmp_path):
     trashed, _ = asyncio.run(ios_device._query_photo_db("udid-1"))
     assert trashed == {"/DCIM/100APPLE/IMG_0001"}
     assert seen_dirs and not os.path.exists(seen_dirs[0])
+
+
+def test_failed_check_raises_and_is_not_cached(monkeypatch, tmp_path):
+    from app import afc_pool, main
+
+    class _Broken:
+        async def __aenter__(self):
+            raise RuntimeError("phone unplugged")
+
+        async def __aexit__(self, *exc):
+            return False
+
+    async def signature(_udid):
+        return "10:1"
+
+    saved = []
+    monkeypatch.setattr(afc_pool, "pooled_afc", lambda _udid, _label="": _Broken())
+    monkeypatch.setattr(ios_device, "_db_signature", signature)
+    monkeypatch.setattr(ios_device, "_load_trashed_from_disk", lambda _udid: None)
+    monkeypatch.setattr(ios_device, "_persist_trashed", lambda *args: saved.append(args))
+
+    response = asyncio.run(main.api_trashed("afc://abc-123/DCIM"))
+
+    assert response.status_code == 502
+    assert not saved
+    assert "abc-123" not in ios_device._trashed_cache
+    assert "abc-123" not in ios_device._trashed_sig
