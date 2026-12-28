@@ -1,10 +1,13 @@
 import asyncio
+import errno
+import fcntl
 import hashlib
 import os
 import re
 import shutil
 import unicodedata
-from contextlib import contextmanager
+import uuid
+from contextlib import contextmanager, suppress
 from datetime import datetime
 
 from app import logger
@@ -147,6 +150,55 @@ def _resolve_collision(
             os.close(directory)
 
 
+# Filesystems without flock (some network shares) answer with one of these
+_NO_FLOCK = {errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOLCK, errno.ENOSYS}
+
+
+@contextmanager
+def _claim(path: str):
+    """Hold a claim file, yielding False if someone else holds it. The lock goes
+    away with the process, so a stopped import never keeps a name taken."""
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    held = False
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # The holder removes the file on release; a lock on a removed
+            # file claims nothing.
+            held = os.path.samestat(os.fstat(fd), os.stat(path))
+        except (BlockingIOError, FileNotFoundError):
+            pass
+        except OSError as error:
+            if error.errno not in _NO_FLOCK:
+                raise
+            # No locks here: an exclusive directory still separates live jobs
+            try:
+                os.mkdir(path + ".dir")
+            except FileExistsError:
+                pass
+            else:
+                try:
+                    yield True
+                finally:
+                    # A failed cleanup must not turn a finished copy into an error
+                    for remove, leftover in ((os.rmdir, path + ".dir"), (os.remove, path)):
+                        try:
+                            remove(leftover)
+                        except OSError as error:
+                            log.warning(
+                                "Could not release import name reservation: %s", _reason(error)
+                            )
+                return
+        yield held
+    finally:
+        if held:
+            try:
+                os.remove(path)
+            except OSError as error:
+                log.warning("Could not release import name reservation: %s", _reason(error))
+        os.close(fd)
+
+
 @contextmanager
 def _reserve_import_name(output_dir: str, filename: str, companion_exts: tuple[str, ...]):
     """Claim one stem across jobs and processes until its copy finishes."""
@@ -158,24 +210,16 @@ def _reserve_import_name(output_dir: str, filename: str, companion_exts: tuple[s
         # that normalize names. Hashing also keeps long names within limits.
         key = unicodedata.normalize("NFC", stem.casefold())
         digest = hashlib.sha256(os.fsencode(key)).hexdigest()
-        claim = os.path.join(output_dir, f".cinefetch-import-{digest}.lock")
-        try:
-            os.mkdir(claim)
-        except FileExistsError:
-            busy.add(candidate)
-            continue
-        try:
+        claim = os.path.join(output_dir, f".cinefetch-claim-{digest}")
+        with _claim(claim) as held:
             # Another job can complete and release its claim between name
-            # selection and mkdir. Check the destination again under the claim.
-            if _resolve_collision(output_dir, candidate, set(), companion_exts) == candidate:
+            # selection and locking. Check the destination again under the claim.
+            if held and (
+                _resolve_collision(output_dir, candidate, set(), companion_exts) == candidate
+            ):
                 yield candidate
                 return
             busy.add(candidate)
-        finally:
-            try:
-                os.rmdir(claim)
-            except OSError as error:
-                log.warning("Could not release import name reservation: %s", _reason(error))
 
 
 async def _afc_file_datetime(path: str) -> datetime | None:
@@ -226,6 +270,46 @@ async def _copy_one(source: str, dest: str) -> str | None:
         except OSError:
             pass
         return _reason(e)
+    return None
+
+
+def _publish(partial: str, final: str):
+    """Give a finished copy its name without ever replacing another file."""
+    taken = "a file with this name appeared during the copy"
+    try:
+        os.link(partial, final)  # fails if the name exists; partial is removed after
+    except FileExistsError:
+        raise FileExistsError(errno.EEXIST, taken) from None
+    except OSError:
+        # No hard links on this disk (exFAT cards, some shares): check, then rename
+        if os.path.lexists(final):
+            raise FileExistsError(errno.EEXIST, taken) from None
+        os.rename(partial, final)
+
+
+async def _copy_complete(source: str, dest: str) -> str | None:
+    """Copy to a hidden temporary name beside dest and rename once complete, so
+    a file under its final name is never half written, even if the app stops."""
+    partial = None
+    try:
+        # Both names must be direct children of the destination folder
+        root = os.path.join(os.path.realpath(os.path.dirname(dest)), "")
+        final = os.path.normpath(os.path.join(root, os.path.basename(dest)))
+        temp = os.path.normpath(os.path.join(root, f".cinefetch-partial-{uuid.uuid4().hex}.tmp"))
+        if not final.startswith(root) or not temp.startswith(root):
+            raise ValueError("import destination escapes the output folder")
+        partial = temp
+        error = await _copy_one(source, partial)
+        if error:
+            return error
+        _publish(partial, final)
+    except Exception as e:
+        return _reason(e)
+    finally:
+        # Gone already after a successful rename; also covers cancellation
+        if partial is not None:
+            with suppress(OSError):
+                os.remove(partial)
     return None
 
 
@@ -349,7 +433,7 @@ async def import_files(
                 async with sem:
                     if cancel_event.is_set():
                         return
-                    err = await _copy_one(source, dest)
+                    err = await _copy_complete(source, dest)
 
                 if not err and not cancel_event.is_set():
                     if sidecar_lookup_error is not None:
@@ -367,7 +451,7 @@ async def import_files(
                             except ValueError as e:
                                 side_err = str(e)
                             else:
-                                side_err = await _copy_one(side, side_dest)
+                                side_err = await _copy_complete(side, side_dest)
                             if side_err:
                                 errors.append(_entry(side, side_err, "companion"))
         except (OSError, ValueError) as e:
