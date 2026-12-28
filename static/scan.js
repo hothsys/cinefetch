@@ -39,16 +39,21 @@ function renderVolumes() {
 
 // A scan that could not read everything must not look complete
 function showScanTotal(data) {
-  const skipped = [
+  const count = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+  const unread = [
     [data.skipped_folders, "folder"],
     [data.skipped_files, "file"],
   ]
     .filter(([n]) => n)
-    .map(([n, word]) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`);
+    .map(([n, word]) => count(n, word));
+  const warnings = [
+    unread.length ? `${unread.join(" and ")} could not be read` : "",
+    data.linked_folders ? `${count(data.linked_folders, "linked folder")} not scanned` : "",
+  ].filter(Boolean);
   const found = `${data.total.toLocaleString()} files found`;
-  $("#scan-status").classList.toggle("scan-warning", skipped.length > 0);
-  $("#scan-status").textContent = skipped.length
-    ? `${found}. Warning: ${skipped.join(" and ")} could not be read`
+  $("#scan-status").classList.toggle("scan-warning", warnings.length > 0);
+  $("#scan-status").textContent = warnings.length
+    ? `${found}. Warning: ${warnings.join("; ")}`
     : found;
 }
 
