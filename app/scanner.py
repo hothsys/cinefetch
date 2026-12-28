@@ -9,12 +9,20 @@ from app.models import ALL_EXTENSIONS, FileEntry, classify_file_type
 _TRASH_DIRS = {"$recycle.bin", "recycler", "recycled"}
 
 
-async def scan_volume(volume_path: str) -> AsyncGenerator[list[FileEntry], None]:
+async def scan_volume(
+    volume_path: str, skipped: dict[str, int] | None = None
+) -> AsyncGenerator[list[FileEntry], None]:
+    """Yield media in batches. Folders and files that could not be read are
+    counted into `skipped`; hidden and trash entries are left out on purpose."""
     batch_size = 50
+    skipped = {"folders": 0, "files": 0} if skipped is None else skipped
+
+    def _unreadable_folder(_error):
+        skipped["folders"] += 1
 
     def _walk():
         results = []
-        for root, dirs, files in os.walk(volume_path):
+        for root, dirs, files in os.walk(volume_path, onerror=_unreadable_folder):
             # Prune hidden and trash folders before walking into them. Keep
             # scan order stable for the visible entries.
             dirs[:] = sorted(
@@ -32,6 +40,7 @@ async def scan_volume(volume_path: str) -> AsyncGenerator[list[FileEntry], None]
                 try:
                     st = os.stat(full_path)
                 except OSError:
+                    skipped["files"] += 1
                     continue
                 file_type = classify_file_type(ext)
                 if file_type is None:

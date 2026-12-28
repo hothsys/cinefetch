@@ -1086,3 +1086,8 @@ footer::before {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.18);
 }
+
+#scan-status.scan-warning {
+  color: #f59e0b;
+  font-weight: 600;
+}

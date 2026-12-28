@@ -115,14 +115,15 @@ async def api_volumes_stream():
 
 @app.get("/api/scan")
 async def api_scan(volume: str = Query(...)):
+    skipped = {"folders": 0, "files": 0}
     if is_afc_path(volume):
         try:
             udid, _ = parse_afc_path(volume)
         except ValueError:
             return Response(status_code=400, content="Invalid volume path")
-        scanner = scan_ios_device(udid)
+        scanner = scan_ios_device(udid, skipped)
     elif os.path.isdir(volume):
-        scanner = scan_volume(volume)
+        scanner = scan_volume(volume, skipped)
     else:
         return Response(status_code=400, content="Invalid volume path")
 
@@ -134,7 +135,14 @@ async def api_scan(volume: str = Query(...)):
             total += len(batch)
             yield f"data: {json.dumps({'files': [f.model_dump() for f in batch], 'scanned_so_far': total})}\n\n"
         log.info("Scan complete: %d files from %s", total, volume)
-        yield f"event: done\ndata: {json.dumps({'total': total})}\n\n"
+        if any(skipped.values()):
+            log.warning("Scan could not read %s from %s", skipped, volume)
+        done = {
+            "total": total,
+            "skipped_folders": skipped["folders"],
+            "skipped_files": skipped["files"],
+        }
+        yield f"event: done\ndata: {json.dumps(done)}\n\n"
 
     return StreamingResponse(
         generate(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"}
