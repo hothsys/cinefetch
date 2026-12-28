@@ -115,7 +115,7 @@ async def api_volumes_stream():
 
 @app.get("/api/scan")
 async def api_scan(volume: str = Query(...)):
-    skipped = {"folders": 0, "files": 0}
+    skipped = {"folders": 0, "files": 0, "linked": 0}
     if is_afc_path(volume):
         try:
             udid, _ = parse_afc_path(volume)
@@ -136,11 +136,12 @@ async def api_scan(volume: str = Query(...)):
             yield f"data: {json.dumps({'files': [f.model_dump() for f in batch], 'scanned_so_far': total})}\n\n"
         log.info("Scan complete: %d files from %s", total, volume)
         if any(skipped.values()):
-            log.warning("Scan could not read %s from %s", skipped, volume)
+            log.warning("Scan left %s unchecked from %s", skipped, volume)
         done = {
             "total": total,
             "skipped_folders": skipped["folders"],
             "skipped_files": skipped["files"],
+            "linked_folders": skipped["linked"],
         }
         yield f"event: done\ndata: {json.dumps(done)}\n\n"
 

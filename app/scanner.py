@@ -13,7 +13,8 @@ async def scan_volume(
     volume_path: str, skipped: dict[str, int] | None = None
 ) -> AsyncGenerator[list[FileEntry], None]:
     """Yield media in batches. Folders and files that could not be read are
-    counted into `skipped`; hidden and trash entries are left out on purpose."""
+    counted into `skipped`, as are linked folders, which are not followed;
+    hidden and trash entries are left out on purpose."""
     batch_size = 50
     skipped = {"folders": 0, "files": 0} if skipped is None else skipped
 
@@ -30,6 +31,10 @@ async def scan_volume(
                 for name in dirs
                 if not name.startswith(".") and name.casefold() not in _TRASH_DIRS
             )
+            # os.walk lists a linked folder but does not enter it
+            linked = sum(os.path.islink(os.path.join(root, name)) for name in dirs)
+            if linked:
+                skipped["linked"] = skipped.get("linked", 0) + linked
             for filename in sorted(files):
                 if filename.startswith("."):
                     continue

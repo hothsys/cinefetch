@@ -68,3 +68,20 @@ def test_unreadable_folders_and_files_are_counted_but_pruned_ones_are_not(tmp_pa
 
     assert asyncio.run(collect()) == ["ok.jpg"]
     assert skipped == {"folders": 1, "files": 1}
+
+
+def test_linked_folders_are_counted_once_and_not_followed(tmp_path):
+    card, elsewhere = tmp_path / "card", tmp_path / "elsewhere"
+    (elsewhere / "nested").mkdir(parents=True)
+    (elsewhere / "nested" / "b.mp4").write_bytes(b"scan fixture")
+    (card / "DCIM").mkdir(parents=True)
+    (card / "DCIM" / "a.mp4").write_bytes(b"scan fixture")
+    for name in ("shortcut", ".hidden", "$RECYCLE.BIN"):
+        (card / "DCIM" / name).symlink_to(elsewhere, target_is_directory=True)
+    skipped = {"folders": 0, "files": 0}
+
+    async def collect():
+        return [e.filename async for b in scan_volume(str(card), skipped) for e in b]
+
+    assert asyncio.run(collect()) == ["a.mp4"]
+    assert skipped == {"folders": 0, "files": 0, "linked": 1}
