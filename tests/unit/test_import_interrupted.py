@@ -2,6 +2,7 @@
 
 import asyncio
 import errno
+import hashlib
 import subprocess
 import sys
 from pathlib import Path
@@ -134,3 +135,65 @@ def test_disk_without_file_locks_still_imports_and_cleans_up(tmp_path, monkeypat
     output = tmp_path / "output"
     assert _run(str(source), output).succeeded == 1
     assert [p.name for p in output.iterdir()] == ["IMG_0001.MOV"]
+
+
+@pytest.mark.parametrize("hard_links", [True, False])
+def test_publishing_never_replaces_a_file(tmp_path, monkeypatch, hard_links):
+    if not hard_links:
+
+        def unsupported(_source, _destination):
+            raise OSError(errno.ENOTSUP, "Operation not supported")
+
+        monkeypatch.setattr(importer.os, "link", unsupported)
+    real_link = importer.os.link
+    final = tmp_path / "output" / "IMG_0001.MOV"
+
+    def created_at_publish_time(partial, destination):
+        final.write_bytes(b"someone else")
+        real_link(partial, destination)
+
+    if hard_links:
+        monkeypatch.setattr(importer.os, "link", created_at_publish_time)
+    source = tmp_path / "IMG_0001.MOV"
+    source.write_bytes(b"x" * 40)
+    result = _run(str(source), tmp_path / "output")
+    if hard_links:
+        assert result.succeeded == 0 and result.errors
+        assert final.read_bytes() == b"someone else"
+    else:
+        assert result.succeeded == 1
+        assert final.read_bytes() == b"x" * 40
+    assert [p.name for p in final.parent.iterdir()] == ["IMG_0001.MOV"]
+
+
+def _no_locks(monkeypatch):
+    def unsupported(_fd, _operation):
+        raise OSError(errno.ENOTSUP, "Operation not supported")
+
+    monkeypatch.setattr(importer.fcntl, "flock", unsupported)
+
+
+def test_failed_cleanup_does_not_fail_a_finished_copy(tmp_path, monkeypatch):
+    _no_locks(monkeypatch)
+
+    def stuck(_path):
+        raise OSError(errno.EBUSY, "Resource busy")
+
+    monkeypatch.setattr(importer.os, "rmdir", stuck)
+    source = tmp_path / "IMG_0001.MOV"
+    source.write_bytes(b"x" * 40)
+    result = _run(str(source), tmp_path / "output")
+    assert result.succeeded == 1 and not result.errors
+
+
+def test_folder_left_on_a_disk_without_locks_moves_the_next_import(tmp_path, monkeypatch):
+    # The accepted limit in docs/importing.md: nothing can tell the owner is gone
+    _no_locks(monkeypatch)
+    output = tmp_path / "output"
+    output.mkdir()
+    key = hashlib.sha256(b"img_0001").hexdigest()
+    (output / f".cinefetch-claim-{key}.dir").mkdir()
+    source = tmp_path / "IMG_0001.MOV"
+    source.write_bytes(b"x" * 40)
+    assert _run(str(source), output).succeeded == 1
+    assert _visible(output) == ["IMG_0001_1.MOV"]

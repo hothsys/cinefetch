@@ -180,8 +180,14 @@ def _claim(path: str):
                 try:
                     yield True
                 finally:
-                    os.rmdir(path + ".dir")
-                    os.remove(path)
+                    # A failed cleanup must not turn a finished copy into an error
+                    for remove, leftover in ((os.rmdir, path + ".dir"), (os.remove, path)):
+                        try:
+                            remove(leftover)
+                        except OSError as error:
+                            log.warning(
+                                "Could not release import name reservation: %s", _reason(error)
+                            )
                 return
         yield held
     finally:
@@ -267,6 +273,20 @@ async def _copy_one(source: str, dest: str) -> str | None:
     return None
 
 
+def _publish(partial: str, final: str):
+    """Give a finished copy its name without ever replacing another file."""
+    taken = "a file with this name appeared during the copy"
+    try:
+        os.link(partial, final)  # fails if the name exists; partial is removed after
+    except FileExistsError:
+        raise FileExistsError(errno.EEXIST, taken) from None
+    except OSError:
+        # No hard links on this disk (exFAT cards, some shares): check, then rename
+        if os.path.lexists(final):
+            raise FileExistsError(errno.EEXIST, taken) from None
+        os.rename(partial, final)
+
+
 async def _copy_complete(source: str, dest: str) -> str | None:
     """Copy to a hidden temporary name beside dest and rename once complete, so
     a file under its final name is never half written, even if the app stops."""
@@ -282,9 +302,7 @@ async def _copy_complete(source: str, dest: str) -> str | None:
         error = await _copy_one(source, partial)
         if error:
             return error
-        if os.path.lexists(final):
-            raise FileExistsError(errno.EEXIST, "a file with this name appeared during the copy")
-        os.rename(partial, final)
+        _publish(partial, final)
     except Exception as e:
         return _reason(e)
     finally:
