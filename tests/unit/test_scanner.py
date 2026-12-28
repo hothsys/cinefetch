@@ -1,8 +1,10 @@
 """Filesystem scans only offer visible media from the selected card or folder."""
 
 import asyncio
+import os
 from pathlib import Path
 
+from app import scanner
 from app.scanner import scan_volume
 
 
@@ -37,3 +39,32 @@ def test_scan_skips_deleted_and_hidden_entries_but_keeps_visible_media(tmp_path)
         "DCIM/second.MOV",
         "Keep-Recycle.Bin/third.jpg",
     ]
+
+
+def test_unreadable_folders_and_files_are_counted_but_pruned_ones_are_not(tmp_path, monkeypatch):
+    for relative in ("ok.jpg", "broken.jpg", "locked/inside.jpg", ".Trashes/a.jpg", ".hidden.jpg"):
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"scan fixture")
+    real_scandir, real_stat = os.scandir, os.stat
+
+    # Fail by name rather than chmod, which does nothing when tests run as root
+    def fake_scandir(path):
+        if str(path).endswith("locked"):
+            raise PermissionError(path)
+        return real_scandir(path)
+
+    def fake_stat(path, *args, **kwargs):
+        if str(path).endswith("broken.jpg"):
+            raise OSError(path)
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(scanner.os, "scandir", fake_scandir)
+    monkeypatch.setattr(scanner.os, "stat", fake_stat)
+    skipped = {"folders": 0, "files": 0}
+
+    async def collect():
+        return [e.filename async for b in scan_volume(str(tmp_path), skipped) for e in b]
+
+    assert asyncio.run(collect()) == ["ok.jpg"]
+    assert skipped == {"folders": 1, "files": 1}

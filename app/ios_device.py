@@ -67,7 +67,9 @@ async def list_ios_devices() -> list[VolumeInfo]:
     return volumes
 
 
-async def _scan_folder(udid: str, folder_path: str, trashed: set[str]) -> list[FileEntry]:
+async def _scan_folder(
+    udid: str, folder_path: str, trashed: set[str], skipped: dict[str, int]
+) -> list[FileEntry]:
     from app.afc_pool import pooled_afc
 
     entries = []
@@ -75,6 +77,7 @@ async def _scan_folder(udid: str, folder_path: str, trashed: set[str]) -> list[F
         try:
             files = await afc.listdir(folder_path + "/")
         except Exception:
+            skipped["folders"] += 1
             return entries
 
         for filename in files:
@@ -389,8 +392,12 @@ def _persist_trashed(udid: str, paths: set[str], subtypes: dict[str, str], sig: 
         pass
 
 
-async def scan_ios_device(udid: str) -> AsyncGenerator[list[FileEntry], None]:
+async def scan_ios_device(
+    udid: str, skipped: dict[str, int] | None = None
+) -> AsyncGenerator[list[FileEntry], None]:
     from app.afc_pool import pooled_afc
+
+    skipped = {"folders": 0, "files": 0} if skipped is None else skipped
 
     # Filter with whatever trashed set is already cached (fast, no download).
     # The frontend prunes any newly-deleted files afterward via /api/trashed.
@@ -404,6 +411,7 @@ async def scan_ios_device(udid: str) -> AsyncGenerator[list[FileEntry], None]:
         try:
             folders = await afc.listdir("/DCIM/")
         except Exception:
+            skipped["folders"] += 1
             return
 
     # Newest folders first (DCIM folders are sequentially numbered)
@@ -417,7 +425,7 @@ async def scan_ios_device(udid: str) -> AsyncGenerator[list[FileEntry], None]:
 
     async def scan_with_sem(folder):
         async with sem:
-            return await _scan_folder(udid, folder, trashed)
+            return await _scan_folder(udid, folder, trashed, skipped)
 
     # Launch all concurrently but await in folder order so results stream
     # newest-first without waiting for the entire device to be scanned.

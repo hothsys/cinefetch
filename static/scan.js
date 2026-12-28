@@ -37,6 +37,21 @@ function renderVolumes() {
 
 // --- File Scanning ---
 
+// A scan that could not read everything must not look complete
+function showScanTotal(data) {
+  const skipped = [
+    [data.skipped_folders, "folder"],
+    [data.skipped_files, "file"],
+  ]
+    .filter(([n]) => n)
+    .map(([n, word]) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`);
+  const found = `${data.total.toLocaleString()} files found`;
+  $("#scan-status").classList.toggle("scan-warning", skipped.length > 0);
+  $("#scan-status").textContent = skipped.length
+    ? `${found}. Warning: ${skipped.join(" and ")} could not be read`
+    : found;
+}
+
 async function scanVolume() {
   const volume = $("#volume-select").value;
   if (!volume) return;
@@ -51,6 +66,7 @@ async function scanVolume() {
   $("#year-sidebar").innerHTML = "";
   updateToolbar();
   $("#scan-btn").disabled = true;
+  $("#scan-status").classList.remove("scan-warning");
   $("#scan-status").textContent = "Scanning...";
 
   initGrid();
@@ -81,7 +97,7 @@ async function scanVolume() {
               `Scanning… ${data.scanned_so_far.toLocaleString()} files found`;
           }
           if (data.total !== undefined && !data.files) {
-            $("#scan-status").textContent = `${data.total.toLocaleString()} files found`;
+            showScanTotal(data);
           }
         }
       }
