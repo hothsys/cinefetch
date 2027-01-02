@@ -17,6 +17,7 @@ from app.models import ImportRequest
 from app.quicktime import is_available, open_stream
 from app.ranges import RangeNotSatisfiable, parse_range
 from app.scanner import scan_volume
+from app.security import LocalRequestMiddleware
 from app.thumbnails import NoPreview, get_thumbnail, purge_legacy_layout
 from app.volumes import list_volumes, volume_events
 
@@ -74,6 +75,8 @@ class AccessLogMiddleware:
         await self.app(scope, receive, send_logged)
 
 
+# The last middleware added runs first, so refused requests are still logged.
+app.add_middleware(LocalRequestMiddleware)
 app.add_middleware(AccessLogMiddleware)
 
 
